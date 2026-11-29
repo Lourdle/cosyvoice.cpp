@@ -1,4 +1,4 @@
-#ifdef _MSC_VER
+﻿#ifdef _MSC_VER
     #define _CRT_SECURE_NO_WARNINGS
 #endif
 
@@ -36,7 +36,7 @@ struct collector
     std::vector<float> act_buffer; // Host scratch for activation readbacks.
     uint32_t chunk_count = 0;
     // Collection gate: on during the LLM prefill and token2wav, off from the
-    // first accepted token (decode steps only ever see single-row batches)
+    // first generated token (decode steps only ever see single-row batches)
     // and back on for the explicit full-forward replay of the generated part.
     bool collect = true;
 };
@@ -131,7 +131,7 @@ namespace
 {
 
 // Generation collects the LLM prefill, pauses collection from the first
-// accepted token (decode steps only ever see single-row batches), and collects
+// generated token (decode steps only ever see single-row batches), and collects
 // the flow/DiT tensors during token2wav. The KV length saved at the first token
 // marks the boundary between the prompt and the generated tokens; run_full()
 // replays the generated part from there with collection enabled, so the final
@@ -156,9 +156,8 @@ bool stage_callback(cosyvoice_stage_t stage, int32_t value, uint32_t /*worker_no
         st.first_token_seen = false;
         st.prompt_kv_len = 0;
         return true;
-
     case COSYVOICE_STAGE_LLM_TOKEN:
-        // The first accepted token marks the start of the generated part; the
+        // The first generated token marks the start of the generated part; the
         // KV cache still holds exactly the prompt at this point, so save its
         // length as the replay boundary. Collection pauses from here on:
         // decode steps only ever see single-row batches.
@@ -168,13 +167,11 @@ bool stage_callback(cosyvoice_stage_t stage, int32_t value, uint32_t /*worker_no
             st.prompt_kv_len = cosyvoice_llm_get_kv_cache_len(st.ctx);
         }
         st.col->collect = false;
-        // Token budget: stop generation once the accepted count reaches the cap.
+        // Token budget: stop generation once the emitted count reaches the cap.
         return st.max_new_tokens == 0 || static_cast<uint32_t>(value) < st.max_new_tokens;
-
     case COSYVOICE_STAGE_TOKEN2WAV_BEGIN:
         st.col->collect = true;
         return true;
-
     default:
         return true;
     }
@@ -611,15 +608,18 @@ bool run_full(const options& opt, cosyvoice_context_t ctx, collector& col)
             break;
         }
 
-        const auto n_generated = cosyvoice_llm_get_n_accepted_tokens(ctx);
+        const auto n_history = cosyvoice_llm_get_n_accepted_tokens(ctx);
+        const auto n_emitted = cosyvoice_llm_get_n_emitted_tokens(ctx);
 
         // Replay the generated tokens through every layer with collection on:
         // truncate the KV cache to the prompt boundary saved at the first
-        // token, materialize the accepted tokens' embedding rows, and run them
-        // in batch-sized slices. The final layer's attention/FFN and the output
-        // projection only ever run with single-row batches during generation,
-        // so their statistics come from this pass.
-        if (ok && n_generated != 0)
+        // token, materialize the full history's embedding rows, and run them
+        // in batch-sized slices. The full history is used (not just the
+        // vocoder-emitted subset) so the replayed KV state matches what the
+        // model actually saw during generation. The final layer's attention/FFN
+        // and the output projection only ever run with single-row batches during
+        // generation, so their statistics come from this pass.
+        if (ok && n_history != 0)
         {
             if (!cosyvoice_llm_set_kv_cache_len(ctx, st.prompt_kv_len))
             {
@@ -635,8 +635,8 @@ bool run_full(const options& opt, cosyvoice_context_t ctx, collector& col)
             }
             const auto row_size = static_cast<size_t>(speech_table->nb[1]);
             const auto* ids = cosyvoice_llm_get_accepted_tokens(ctx);
-            std::vector<char> rows(static_cast<size_t>(n_generated) * row_size);
-            for (uint32_t i = 0; i != n_generated; ++i)
+            std::vector<char> rows(static_cast<size_t>(n_history) * row_size);
+            for (uint32_t i = 0; i != n_history; ++i)
             {
                 const auto id = ids[i];
                 if (id < 0 || static_cast<uint64_t>(id) >= static_cast<uint64_t>(speech_table->ne[1]))
@@ -652,9 +652,9 @@ bool run_full(const options& opt, cosyvoice_context_t ctx, collector& col)
             cosyvoice_context_params_t params;
             cosyvoice_get_context_params(ctx, &params);
             col.collect = true;
-            for (uint32_t off = 0; off < n_generated; )
+            for (uint32_t off = 0; off < n_history; )
             {
-                const auto chunk = std::min<uint32_t>(n_generated - off, params.n_batch);
+                const auto chunk = std::min<uint32_t>(n_history - off, params.n_batch);
                 if (!cosyvoice_llm_full_forward(ctx, speech_table->type,
                         rows.data() + static_cast<size_t>(off) * row_size, chunk, nullptr, 0, nullptr))
                 {
@@ -665,7 +665,8 @@ bool run_full(const options& opt, cosyvoice_context_t ctx, collector& col)
             }
         }
 
-        printf("%u speech tokens (%.1fs)\n", n_generated, elapsed_ms(t0, std::chrono::steady_clock::now()) / 1000.0);
+        printf("%u LLM tokens (%u emitted) (%.1fs)\n", n_history, n_emitted,
+            elapsed_ms(t0, std::chrono::steady_clock::now()) / 1000.0);
         if (!ok)
         {
             printf("TTS generation failed.\n");
