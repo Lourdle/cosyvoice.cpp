@@ -357,8 +357,8 @@ Callback used to override token selection from LLM logits.
 - `probs`: Full probability distribution buffer.
 - `size`: Number of entries in `probs`.
 - `sampling_params`: Active sampling configuration.
-- `accepted_tokens`: Tokens already accepted in current sequence.
-- `n_accepted_tokens`: Number of accepted tokens.
+- `accepted_tokens`: Full LLM history sampled so far, including any silent tokens the vocoder filter drops before `token2wav`.
+- `n_accepted_tokens`: Length of that history.
 - `sampler_ctx`: User context pointer registered with sampler.
 
 ### Returns

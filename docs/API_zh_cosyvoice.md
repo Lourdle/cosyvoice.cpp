@@ -351,8 +351,8 @@ typedef int (*cosyvoice_sampler_t)(
 - `probs`：完整词表概率缓冲区。
 - `size`：`probs` 元素数量。
 - `sampling_params`：当前采样参数。
-- `accepted_tokens`：当前序列已接受 token 列表。
-- `n_accepted_tokens`：已接受 token 数量。
+- `accepted_tokens`：截至目前完整的 LLM 历史，包含 vocoder 在合成前会过滤掉的静音 token。
+- `n_accepted_tokens`：该历史长度。
 - `sampler_ctx`：用户上下文指针。
 
 ### 返回值

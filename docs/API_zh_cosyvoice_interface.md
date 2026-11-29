@@ -50,6 +50,8 @@ struct cosyvoice_model_context
     virtual void llm_clear_accepted_tokens() = 0;
     virtual uint32_t llm_get_n_accepted_tokens() = 0;
     virtual const int* llm_get_accepted_tokens() = 0;
+    virtual uint32_t llm_get_n_emitted_tokens() = 0;
+    virtual const int* llm_get_emitted_tokens() = 0;
 
     virtual bool llm_job(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt) = 0;
     virtual bool token2wav(
@@ -683,7 +685,7 @@ virtual void llm_accept_token(int token_id) = 0;
 
 ### 说明
 
-将 token 记入已接受序列。
+把 token 追加到完整 LLM 历史，并按模型定义的连续静音过滤规则同步更新 vocoder 缓冲区。
 
 ### 参数
 
@@ -703,7 +705,7 @@ virtual void llm_clear_accepted_tokens() = 0;
 
 ### 说明
 
-清空已接受 token 历史。
+同时清空完整的 LLM 历史与 vocoder 缓冲区，并重置静音过滤器。
 
 ### 返回值
 
@@ -719,11 +721,11 @@ virtual uint32_t llm_get_n_accepted_tokens() = 0;
 
 ### 说明
 
-获取已接受 token 数量。
+获取完整 LLM 历史的长度，包含被 vocoder 过滤掉的静音 token。
 
 ### 返回值
 
-token 数量。
+完整历史 token 数量。
 
 ## cosyvoice_model_context::llm_get_accepted_tokens
 
@@ -735,11 +737,43 @@ virtual const int* llm_get_accepted_tokens() = 0;
 
 ### 说明
 
-获取已接受 token 缓冲区指针。
+获取完整 LLM 历史缓冲区指针。喂给 `token2wav` 时应使用 vocoder-emitted 缓冲区。
 
 ### 返回值
 
-只读 token 数组指针。
+指向原始 token ID 数组的指针。
+
+## cosyvoice_model_context::llm_get_n_emitted_tokens
+
+### 语法
+
+```cpp
+virtual uint32_t llm_get_n_emitted_tokens() = 0;
+```
+
+### 说明
+
+获取送入 vocoder 的 token 数量：完整历史中把超过 5 个的连续静音裁剪掉后的长度。默认实现返回完整历史长度，`cosyvoice_model_3` 会用经过静音过滤的缓冲区覆盖。
+
+### 返回值
+
+送入 vocoder 的 token 数量。
+
+## cosyvoice_model_context::llm_get_emitted_tokens
+
+### 语法
+
+```cpp
+virtual const int* llm_get_emitted_tokens() = 0;
+```
+
+### 说明
+
+获取 `llm_accept_token` 维护的 vocoder 缓冲区指针。默认实现返回原始历史，`cosyvoice_model_3` 会用经过静音过滤的缓冲区覆盖。
+
+### 返回值
+
+指向过滤后 token ID 数组的指针。
 
 ## cosyvoice_model_context::llm_job
 

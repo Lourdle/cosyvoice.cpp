@@ -1,4 +1,4 @@
-# cosyvoice-interface.h API Reference
+﻿# cosyvoice-interface.h API Reference
 
 This page documents all symbols declared in `include/cosyvoice-interface.h`, including C++ interface methods.
 The runtime supports concurrent inference through multiple worker slots; separate contexts can bind to different workers while sharing loaded model resources.
@@ -50,6 +50,8 @@ struct cosyvoice_model_context
     virtual void llm_clear_accepted_tokens() = 0;
     virtual uint32_t llm_get_n_accepted_tokens() = 0;
     virtual const int* llm_get_accepted_tokens() = 0;
+    virtual uint32_t llm_get_n_emitted_tokens() = 0;
+    virtual const int* llm_get_emitted_tokens() = 0;
 
     virtual bool llm_job(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt) = 0;
     virtual bool token2wav(
@@ -683,7 +685,7 @@ virtual void llm_accept_token(int token_id) = 0;
 
 ### Description
 
-Accepts token into sequence.
+Appends a sampled token to the full LLM history and to the vocoder-emitted buffer, applying the model's consecutive-silent-token filter.
 
 ### Parameters
 
@@ -703,7 +705,7 @@ virtual void llm_clear_accepted_tokens() = 0;
 
 ### Description
 
-Clears accepted-token history.
+Clears the full LLM history and the vocoder-emitted buffer, and resets the silence filter.
 
 ### Returns
 
@@ -719,11 +721,11 @@ virtual uint32_t llm_get_n_accepted_tokens() = 0;
 
 ### Description
 
-Gets number of accepted tokens.
+Gets the length of the full LLM history, including any silent tokens the vocoder filter drops.
 
 ### Returns
 
-Accepted-token count.
+Full-history token count.
 
 ## cosyvoice_model_context::llm_get_accepted_tokens
 
@@ -735,11 +737,43 @@ virtual const int* llm_get_accepted_tokens() = 0;
 
 ### Description
 
-Gets accepted-token buffer pointer.
+Gets a pointer to the full LLM history buffer. Feed the vocoder-emitted buffer to `token2wav` instead.
 
 ### Returns
 
-Pointer to token id array.
+Pointer to the raw token id array.
+
+## cosyvoice_model_context::llm_get_n_emitted_tokens
+
+### Syntax
+
+```cpp
+virtual uint32_t llm_get_n_emitted_tokens() = 0;
+```
+
+### Description
+
+Gets the number of vocoder-emitted tokens: the full history with runs of more than 5 consecutive silent tokens trimmed by the model's filter. Default implementation returns the full-history length; `cosyvoice_model_3` overrides with the silence-filtered buffer.
+
+### Returns
+
+Emitted-token count.
+
+## cosyvoice_model_context::llm_get_emitted_tokens
+
+### Syntax
+
+```cpp
+virtual const int* llm_get_emitted_tokens() = 0;
+```
+
+### Description
+
+Gets a pointer to the vocoder-emitted buffer maintained by `llm_accept_token`. Default implementation returns the raw history; `cosyvoice_model_3` overrides with the silence-filtered buffer.
+
+### Returns
+
+Pointer to the filtered token id array.
 
 ## cosyvoice_model_context::llm_job
 

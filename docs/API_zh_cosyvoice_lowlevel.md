@@ -321,7 +321,7 @@ COSYVOICE_API void cosyvoice_set_stage_callback(cosyvoice_context_t ctx, cosyvoi
 
 ### 备注
 
-- 事件与 `value`：`LLM_BEGIN`（0）、`LLM_TOKEN`（当前序列已接受的 token 数）、`LLM_END`（已接受的 token 数）、`TOKEN2WAV_BEGIN`（0）、`FLOW_STEP`（0 起的扩散步号）、`HIFT_BEGIN`（0）、`TOKEN2WAV_END`（0）。`worker_no` 标识报告事件的 worker。
+- 事件与 `value`：`LLM_BEGIN`（0）、`LLM_TOKEN`（截至此刻已送入 vocoder 的 token 数）、`LLM_END`（已送入 vocoder 的 token 数）、`TOKEN2WAV_BEGIN`（0）、`FLOW_STEP`（0 起的扩散步号）、`HIFT_BEGIN`（0）、`TOKEN2WAV_END`（0）。`worker_no` 标识报告事件的 worker。
 - 返回 `false` 时：`LLM_BEGIN`/`LLM_END`/`TOKEN2WAV_BEGIN`/`TOKEN2WAV_END`/`HIFT_BEGIN` 会取消本次调用；`LLM_TOKEN` 会停止 LLM 生成并继续进入 `token2wav`；`FLOW_STEP` 在非流式模式下跳过该步（流式模式则取消调用）。第一步 flow 与编码器融合，不能跳过。
 - 回调在推理线程中执行，此时该 worker 正在使用中。不要在回调里调用会等待该 worker 的上下文 API；只读 getter 是安全的。
 - `cosyvoice_llm_full_forward` 不会触发阶段回调。
@@ -613,7 +613,7 @@ COSYVOICE_API void cosyvoice_llm_accept_token(cosyvoice_context_t ctx, int token
 
 ### 说明
 
-将 token 记入已接受序列。
+将 token 追加到完整 LLM 历史，并按模型定义的连续静音过滤规则同步更新 vocoder 缓冲区（CosyVoice3 最多保留连续 5 个静音 token）。
 
 ### 参数
 
@@ -634,7 +634,7 @@ COSYVOICE_API void cosyvoice_llm_clear_accepted_tokens(cosyvoice_context_t ctx);
 
 ### 说明
 
-清空已接受 token 历史。
+同时清空完整的 LLM 历史和 vocoder 缓冲区，并重置静音过滤器。
 
 ### 参数
 
@@ -654,7 +654,7 @@ COSYVOICE_API uint32_t cosyvoice_llm_get_n_accepted_tokens(cosyvoice_context_t c
 
 ### 说明
 
-获取已接受 token 数量。
+获取完整 LLM 历史的长度，包含被 vocoder 过滤掉的静音 token。合成音频请使用 `cosyvoice_llm_get_n_emitted_tokens`。
 
 ### 参数
 
@@ -662,7 +662,7 @@ COSYVOICE_API uint32_t cosyvoice_llm_get_n_accepted_tokens(cosyvoice_context_t c
 
 ### 返回值
 
-已接受 token 数量。
+完整历史 token 数量。
 
 ## cosyvoice_llm_get_accepted_tokens
 
@@ -674,7 +674,7 @@ COSYVOICE_API const int* cosyvoice_llm_get_accepted_tokens(cosyvoice_context_t c
 
 ### 说明
 
-获取已接受 token 缓冲区指针。
+获取完整 LLM 历史缓冲区指针。合成音频时应把 `cosyvoice_llm_get_emitted_tokens` 的结果传给 `cosyvoice_token2wav`。
 
 ### 参数
 
@@ -682,7 +682,47 @@ COSYVOICE_API const int* cosyvoice_llm_get_accepted_tokens(cosyvoice_context_t c
 
 ### 返回值
 
-只读 token ID 数组指针。
+只读原始 token ID 数组指针。
+
+## cosyvoice_llm_get_n_emitted_tokens
+
+### 语法
+
+```c
+COSYVOICE_API uint32_t cosyvoice_llm_get_n_emitted_tokens(cosyvoice_context_t ctx);
+```
+
+### 说明
+
+获取送入 vocoder 的 token 数量：在完整历史的基础上，把超过 5 个的连续静音裁剪掉后剩下的长度。`cosyvoice_token2wav` 需要的是这个缓冲区。
+
+### 参数
+
+- `ctx`：模型上下文。
+
+### 返回值
+
+送入 vocoder 的 token 数量。
+
+## cosyvoice_llm_get_emitted_tokens
+
+### 语法
+
+```c
+COSYVOICE_API const int* cosyvoice_llm_get_emitted_tokens(cosyvoice_context_t ctx);
+```
+
+### 说明
+
+获取 `cosyvoice_llm_accept_token` 维护的 vocoder 缓冲区指针。`cosyvoice_llm_clear_accepted_tokens` 以及后续可能触发重新分配的 `cosyvoice_llm_accept_token` 调用都会使旧指针失效。
+
+### 参数
+
+- `ctx`：模型上下文。
+
+### 返回值
+
+只读过滤后 token ID 数组指针。
 
 ## cosyvoice_llm_full_forward
 
@@ -778,7 +818,7 @@ COSYVOICE_API bool cosyvoice_llm_job_ext(
 - `text_len`：`text` 中的 token 数量。
 - `prompt`：提示句柄。
 - `max_new_tokens`：最大新生成 token 数。0 表示不生成新 token。
-- `final`：输出参数，指示生成是否已完成（`true`）或可继续生成更多 token（`false`）。
+- `final`：输出参数。为 `true` 表示生成已完成：命中 stop token、阶段回调返回 `false`、或触发 `max_token_text_ratio` 上限（截断）。为 `false` 表示后续调用可以继续生成更多 token。
 
 ### 返回值
 
@@ -806,7 +846,7 @@ COSYVOICE_API bool cosyvoice_token2wav(
 ### 参数
 
 - `ctx`：模型上下文。
-- `token_ids`：声学 token 数组。
+- `token_ids`：送入 vocoder 的声学 token 数组（一般是 `cosyvoice_llm_get_emitted_tokens` 的结果，而不是完整 LLM 历史）。
 - `n_tokens`：token 数量。
 - `speed`：语速系数。
 - `prompt`：提示对象。
@@ -840,7 +880,7 @@ COSYVOICE_API bool cosyvoice_token2wav_ext(
 ### 参数
 
 - `ctx`：模型上下文。
-- `token_ids`：语音 token ID。
+- `token_ids`：送入 vocoder 的语音 token 数组（一般是 `cosyvoice_llm_get_emitted_tokens` 的结果，而不是完整 LLM 历史）。
 - `n_tokens`：语音 token 数量。
 - `speed`：语速系数。
 - `prompt`：提示句柄。

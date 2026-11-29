@@ -321,7 +321,7 @@ No return value.
 
 ### Remarks
 
-- Events and `value`: `LLM_BEGIN` (0), `LLM_TOKEN` (number of accepted tokens in the current sequence), `LLM_END` (number of accepted tokens), `TOKEN2WAV_BEGIN` (0), `FLOW_STEP` (0-based diffusion step index), `HIFT_BEGIN` (0), `TOKEN2WAV_END` (0). `worker_no` identifies the worker whose pipeline reported the event.
+- Events and `value`: `LLM_BEGIN` (0), `LLM_TOKEN` (number of vocoder-emitted tokens so far), `LLM_END` (number of vocoder-emitted tokens), `TOKEN2WAV_BEGIN` (0), `FLOW_STEP` (0-based diffusion step index), `HIFT_BEGIN` (0), `TOKEN2WAV_END` (0). `worker_no` identifies the worker whose pipeline reported the event.
 - Returning `false` cancels the call for `LLM_BEGIN`, `LLM_END`, `TOKEN2WAV_BEGIN`, `TOKEN2WAV_END` and `HIFT_BEGIN`; stops LLM generation and continues with `token2wav` for `LLM_TOKEN`; skips the step for `FLOW_STEP` in non-streaming mode (streaming cancels the call). The first flow step is fused with the flow encoder and cannot be skipped.
 - The callback runs on the inference thread while the worker is in use. Do not call context APIs that wait for the worker from the callback; read-only getters are safe.
 - `cosyvoice_llm_full_forward` does not fire stage callbacks.
@@ -613,7 +613,7 @@ COSYVOICE_API void cosyvoice_llm_accept_token(cosyvoice_context_t ctx, int token
 
 ### Description
 
-Accepts token into generated sequence.
+Appends a token to the full LLM history and to the vocoder-emitted buffer, applying the model's consecutive-silent-token filter (CosyVoice3 keeps at most 5 consecutive silent tokens).
 
 ### Parameters
 
@@ -634,7 +634,7 @@ COSYVOICE_API void cosyvoice_llm_clear_accepted_tokens(cosyvoice_context_t ctx);
 
 ### Description
 
-Clears accepted-token history.
+Clears the full LLM history and the vocoder-emitted buffer, and resets the silence filter.
 
 ### Parameters
 
@@ -654,7 +654,7 @@ COSYVOICE_API uint32_t cosyvoice_llm_get_n_accepted_tokens(cosyvoice_context_t c
 
 ### Description
 
-Gets number of accepted tokens.
+Gets the length of the full LLM history, including any silent tokens the vocoder filter drops. Use `cosyvoice_llm_get_n_emitted_tokens` for the count actually fed to token2wav.
 
 ### Parameters
 
@@ -662,7 +662,7 @@ Gets number of accepted tokens.
 
 ### Returns
 
-Accepted-token count.
+Full-history token count.
 
 ## cosyvoice_llm_get_accepted_tokens
 
@@ -674,7 +674,7 @@ COSYVOICE_API const int* cosyvoice_llm_get_accepted_tokens(cosyvoice_context_t c
 
 ### Description
 
-Gets pointer to accepted-token buffer.
+Gets a pointer to the full LLM history buffer. Pass `cosyvoice_llm_get_emitted_tokens` to `cosyvoice_token2wav` when synthesizing audio.
 
 ### Parameters
 
@@ -682,7 +682,47 @@ Gets pointer to accepted-token buffer.
 
 ### Returns
 
-Read-only pointer to token id array.
+Read-only pointer to the raw token id array.
+
+## cosyvoice_llm_get_n_emitted_tokens
+
+### Syntax
+
+```c
+COSYVOICE_API uint32_t cosyvoice_llm_get_n_emitted_tokens(cosyvoice_context_t ctx);
+```
+
+### Description
+
+Gets the number of vocoder-emitted tokens: the full history with runs of more than 5 consecutive silent tokens trimmed by the model's filter. This is the buffer `cosyvoice_token2wav` expects.
+
+### Parameters
+
+- `ctx`: Context handle.
+
+### Returns
+
+Emitted-token count.
+
+## cosyvoice_llm_get_emitted_tokens
+
+### Syntax
+
+```c
+COSYVOICE_API const int* cosyvoice_llm_get_emitted_tokens(cosyvoice_context_t ctx);
+```
+
+### Description
+
+Gets a pointer to the vocoder-emitted buffer maintained by `cosyvoice_llm_accept_token`. The pointer is invalidated by `cosyvoice_llm_clear_accepted_tokens` and by subsequent `cosyvoice_llm_accept_token` calls that reallocate the buffer.
+
+### Parameters
+
+- `ctx`: Context handle.
+
+### Returns
+
+Read-only pointer to the filtered token id array.
 
 ## cosyvoice_llm_full_forward
 
@@ -778,7 +818,7 @@ Runs low-level LLM generation with additional options.
 - `text_len`: Number of tokens in `text`.
 - `prompt`: Prompt handle.
 - `max_new_tokens`: Maximum number of new tokens to generate. If 0, no new tokens are generated.
-- `final`: Output parameter indicating whether the generation is complete (`true`) or more tokens can be generated (`false`).
+- `final`: Output parameter, `true` when generation is complete: a stop token was sampled, the stage callback returned false, or the `max_token_text_ratio` cap was reached (truncation). `false` when a subsequent call can generate more tokens.
 
 ### Returns
 
@@ -806,7 +846,7 @@ Converts speech tokens to waveform.
 ### Parameters
 
 - `ctx`: Context handle.
-- `token_ids`: Speech token ids.
+- `token_ids`: Speech token ids — typically the vocoder-emitted buffer from `cosyvoice_llm_get_emitted_tokens`, not the raw LLM history.
 - `n_tokens`: Number of speech tokens.
 - `speed`: Speech speed multiplier.
 - `prompt`: Prompt handle.
@@ -840,7 +880,7 @@ Converts speech tokens to waveform with additional options.
 ### Parameters
 
 - `ctx`: Context handle.
-- `token_ids`: Speech token ids.
+- `token_ids`: Speech token ids — typically the vocoder-emitted buffer from `cosyvoice_llm_get_emitted_tokens`, not the raw LLM history.
 - `n_tokens`: Number of speech tokens.
 - `speed`: Speech speed multiplier.
 - `prompt`: Prompt handle.
