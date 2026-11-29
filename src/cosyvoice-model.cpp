@@ -1,4 +1,4 @@
-#include "cosyvoice-internal.h"
+﻿#include "cosyvoice-internal.h"
 #include "cosyvoice-model.h"
 #include "common.h"
 
@@ -554,12 +554,17 @@ int cosyvoice_model::llm_sample_token()
 
 void cosyvoice_model::llm_accept_token(int token)
 {
+    // Base class has no silence set, so every accepted token is fed straight
+    // to the vocoder. Model-specific subclasses override to apply filtering.
     worker->tokens.push_back(token);
+    worker->emitted_tokens.push_back(token);
 }
 
 void cosyvoice_model::llm_clear_accepted_tokens()
 {
     worker->tokens.clear();
+    worker->emitted_tokens.clear();
+    worker->silent_run = 0;
 }
 
 uint32_t cosyvoice_model::llm_get_n_accepted_tokens()
@@ -570,6 +575,16 @@ uint32_t cosyvoice_model::llm_get_n_accepted_tokens()
 const int* cosyvoice_model::llm_get_accepted_tokens()
 {
     return worker->tokens.data();
+}
+
+uint32_t cosyvoice_model::llm_get_n_emitted_tokens()
+{
+    return static_cast<uint32_t>(worker->emitted_tokens.size());
+}
+
+const int* cosyvoice_model::llm_get_emitted_tokens()
+{
+    return worker->emitted_tokens.data();
 }
 
 ggml_status cosyvoice_model::get_last_status()

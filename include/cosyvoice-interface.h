@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #ifndef COSYVOICE_H
 #error "This header is not meant to be included directly. Please include cosyvoice.h before including this header."
@@ -59,9 +59,11 @@ struct cosyvoice_model_context
     virtual int llm_sample_token() = 0; ///< Sample the next token from the current logits.
     virtual bool llm_is_stop_token(int token_id) = 0; ///< Check whether a token should stop generation.
     virtual void llm_accept_token(int token_id) = 0; ///< Accept a sampled token into the current sequence.
-    virtual void llm_clear_accepted_tokens() = 0; ///< Clear the accepted-token history.
-    virtual uint32_t llm_get_n_accepted_tokens() = 0; ///< Get the number of accepted tokens.
-    virtual const int* llm_get_accepted_tokens() = 0; ///< Get the accepted-token buffer.
+    virtual void llm_clear_accepted_tokens() = 0; ///< Clear the accepted-token history and the vocoder-emitted buffer.
+    virtual uint32_t llm_get_n_accepted_tokens() = 0; ///< Get the full LLM history length (every sampled token, including filtered silence).
+    virtual const int* llm_get_accepted_tokens() = 0; ///< Get the full LLM history buffer.
+    virtual uint32_t llm_get_n_emitted_tokens() = 0; ///< Get the vocoder-emitted length: history filtered by the model-specific silence rule.
+    virtual const int* llm_get_emitted_tokens() = 0; ///< Get the vocoder-emitted buffer.
 
     // Inference
     virtual bool llm_job(

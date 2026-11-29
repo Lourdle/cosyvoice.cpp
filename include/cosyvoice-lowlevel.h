@@ -1,4 +1,4 @@
-#ifndef COSYVOICE_LOWLEVEL_H
+﻿#ifndef COSYVOICE_LOWLEVEL_H
 #define COSYVOICE_LOWLEVEL_H
 
 #ifndef COSYVOICE_H
@@ -218,8 +218,8 @@ COSYVOICE_API void cosyvoice_set_sched_eval_callback(cosyvoice_context_t ctx, co
 typedef enum cosyvoice_stage_t
 {
     COSYVOICE_STAGE_LLM_BEGIN,       ///< The LLM stage is about to start. Return false to cancel the call.
-    COSYVOICE_STAGE_LLM_TOKEN,       ///< A speech token was accepted. `value` is the number of accepted tokens in the current sequence. Return false to stop generation and continue with token2wav.
-    COSYVOICE_STAGE_LLM_END,         ///< The LLM stage finished. `value` is the number of accepted tokens. Return false to cancel the call.
+    COSYVOICE_STAGE_LLM_TOKEN,       ///< A speech token was accepted. `value` is the number of vocoder-emitted tokens so far (see @ref cosyvoice_llm_get_n_emitted_tokens). Return false to stop generation and continue with token2wav.
+    COSYVOICE_STAGE_LLM_END,         ///< The LLM stage finished. `value` is the number of vocoder-emitted tokens. Return false to cancel the call.
     COSYVOICE_STAGE_TOKEN2WAV_BEGIN, ///< The token2wav stage is about to start. Return false to cancel the call.
     COSYVOICE_STAGE_FLOW_STEP,       ///< A flow-matching DiT step is about to run. `value` is the 0-based step index. Return false to skip this step (non-streaming) or cancel the call (streaming).
     COSYVOICE_STAGE_HIFT_BEGIN,      ///< The HiFT vocoder is about to run. Return false to cancel the call.
@@ -341,24 +341,42 @@ COSYVOICE_API int  cosyvoice_llm_sample_token(cosyvoice_context_t ctx);
 COSYVOICE_API bool cosyvoice_llm_is_stop_token(cosyvoice_context_t ctx, int token_id);
 
 /**
- * @brief Accept the given token as the next token in the generated sequence.
- */
+* @brief Accept the given token as the next token in the generated sequence.
+* @note Appends to the full LLM history (see @ref cosyvoice_llm_get_accepted_tokens)
+*       and, after the model-specific silence filter, to the vocoder-emitted buffer
+*       (see @ref cosyvoice_llm_get_emitted_tokens).
+*/
 COSYVOICE_API void cosyvoice_llm_accept_token(cosyvoice_context_t ctx, int token_id);
 
 /**
- * @brief Clear all accepted tokens.
+ * @brief Clear the accepted-token history and the vocoder-emitted buffer.
  */
 COSYVOICE_API void cosyvoice_llm_clear_accepted_tokens(cosyvoice_context_t ctx);
 
 /**
- * @brief Get the number of tokens accepted in the current sequence.
+ * @brief Get the length of the full LLM history.
+ * @note Includes every sampled non-stop token, even if the FSQ silence filter
+ *       later drops it before the vocoder. Use @ref cosyvoice_llm_get_n_emitted_tokens
+ *       for the count actually fed to token2wav.
  */
 COSYVOICE_API uint32_t   cosyvoice_llm_get_n_accepted_tokens(cosyvoice_context_t ctx);
 
 /**
- * @brief Get a pointer to the accepted-token buffer.
+ * @brief Get a pointer to the full LLM history buffer.
  */
 COSYVOICE_API const int* cosyvoice_llm_get_accepted_tokens(cosyvoice_context_t ctx);
+
+/**
+ * @brief Get the length of the vocoder-emitted buffer: the LLM history with at
+ *        most @c 5 consecutive silent tokens kept. This is the buffer to feed
+ *        to @ref cosyvoice_token2wav / @ref cosyvoice_token2wav_ext.
+ */
+COSYVOICE_API uint32_t   cosyvoice_llm_get_n_emitted_tokens(cosyvoice_context_t ctx);
+
+/**
+ * @brief Get a pointer to the vocoder-emitted buffer.
+ */
+COSYVOICE_API const int* cosyvoice_llm_get_emitted_tokens(cosyvoice_context_t ctx);
 
 /**
  * @brief Run a full LLM forward pass over the given embedding rows without sampling.
@@ -403,7 +421,7 @@ COSYVOICE_API bool cosyvoice_llm_job(
 /**
 * @brief Run the LLM with the given input tokens and prompt, with additional options.
  * @param max_new_tokens Maximum number of new tokens to generate. If 0, no new tokens are generated.
- * @param final Output parameter indicating whether the generation is complete (true) or more tokens can be generated (false).
+ * @param final Output parameter. True when generation is complete: a stop token was sampled, the stage callback returned false, or the max token-to-text ratio was reached (truncation). False when more tokens can be generated in a subsequent call.
  * @note @p text must not be nullptr. Use @ref cosyvoice_llm_get_n_accepted_tokens to check whether this is a fresh run or a continuation.
  */
 COSYVOICE_API bool cosyvoice_llm_job_ext(

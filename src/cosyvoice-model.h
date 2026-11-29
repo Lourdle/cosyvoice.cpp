@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "cosyvoice-modules.h"
 #include "cosyvoice-lowlevel.h"
@@ -15,6 +15,11 @@
 #include <random>
 #include <memory>
 #include <shared_mutex>
+
+// Consecutive silent speech tokens that survive the FSQ filter and reach the
+// vocoder. Kept next to the worker fields that use it so the accept path,
+// llm_job_ext loop, and any tool that reasons about the filter agree.
+inline constexpr uint32_t cosyvoice_max_silent_run = 5;
 
 struct cosyvoice_model_shared
 {
@@ -71,12 +76,18 @@ struct cosyvoice_worker_context
 
     std::mt19937 sampler_rng, noise_rng;
 
+    // Full LLM generation history: every sampled token, including the excess
+    // silence the vocoder filter drops below. Keeping the raw history on the
+    // worker lets the sampler look-back window and KV-cache replay see exactly
+    // what the model saw, instead of a filtered prefix.
     vector<int> tokens;
 
-    // Consecutive-silent-token counter for the FSQ silence filtering. It must
+    // Vocoder feed: `tokens` filtered by the FSQ silence rule (at most
+    // `cosyvoice_max_silent_run` consecutive silent tokens). `silent_run` must
     // survive across llm_job_ext() calls that continue the same generation
-    // (streaming chunks), so it lives in the worker instead of the job call.
-    uint32_t silent_token_num{0};
+    // (streaming chunks), so it lives on the worker as well.
+    vector<int> emitted_tokens;
+    uint32_t silent_run{0};
 
     cosyvoice_kv_cache llm_kv_cache;
     cosyvoice_kv_cache dit_kv_cache;
@@ -152,6 +163,8 @@ struct cosyvoice_model : virtual cosyvoice_model_context, virtual cosyvoice_obje
     void llm_clear_accepted_tokens();
     uint32_t llm_get_n_accepted_tokens();
     const int* llm_get_accepted_tokens();
+    uint32_t llm_get_n_emitted_tokens();
+    const int* llm_get_emitted_tokens();
 
     ggml_status get_last_status();
     virtual void empty_buffer_cache();
@@ -249,6 +262,7 @@ struct cosyvoice_model_3 : cosyvoice_model
 
     bool llm_job(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt);
     bool llm_job_ext(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt, uint32_t max_new_tokens, bool* final);
+    void llm_accept_token(int token) override;
     bool token2wav(const int* token_ids, uint32_t n_tokens, float speed, cosyvoice_prompt_t prompt, cosyvoice_generated_speech_ptr result);
     bool token2wav_ext(const int* token_ids, uint32_t n_tokens, float speed, cosyvoice_prompt_t prompt, bool streaming, bool finalize, cosyvoice_generated_speech_ptr result);
 

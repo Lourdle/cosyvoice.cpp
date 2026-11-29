@@ -1,4 +1,4 @@
-#ifndef COSYVOICE_H
+﻿#ifndef COSYVOICE_H
 #define COSYVOICE_H
 
 #ifndef COSYVOICE_API
@@ -139,8 +139,8 @@ typedef struct cosyvoice_tts_context*   cosyvoice_tts_context_t;        // Handl
  * @param probs Full probability buffer for the current vocabulary distribution.
  * @param size Number of entries in `probs`.
  * @param sampling_params Active sampling parameters.
- * @param accepted_tokens Tokens already accepted in the current sequence.
- * @param n_accepted_tokens Number of accepted tokens.
+ * @param accepted_tokens Full LLM history sampled so far, including any silent tokens the vocoder filter drops.
+ * @param n_accepted_tokens Length of that history.
  * @param sampler_ctx User context passed to the callback.
  * @return The selected token id.
  */
@@ -162,8 +162,8 @@ typedef int (*cosyvoice_sampler_t)(
  * @param probs Full probability buffer for the current vocabulary distribution.
  * @param size Number of entries in `probs`.
  * @param sampling_params Active sampling parameters.
- * @param accepted_tokens Tokens already accepted in the current sequence.
- * @param n_accepted_tokens Number of accepted tokens.
+ * @param accepted_tokens Full LLM history sampled so far, including any silent tokens the vocoder filter drops.
+ * @param n_accepted_tokens Length of that history.
  * @param sampler_ctx User context passed to the callback.
  * @param worker_no The index of the worker.
  * @return The selected token id.

@@ -454,6 +454,16 @@ const int* cosyvoice_llm_get_accepted_tokens(cosyvoice_context_t ctx)
     return ctx->llm_get_accepted_tokens();
 }
 
+uint32_t cosyvoice_llm_get_n_emitted_tokens(cosyvoice_context_t ctx)
+{
+    return ctx->llm_get_n_emitted_tokens();
+}
+
+const int* cosyvoice_llm_get_emitted_tokens(cosyvoice_context_t ctx)
+{
+    return ctx->llm_get_emitted_tokens();
+}
+
 bool cosyvoice_llm_job(cosyvoice_context_t ctx, const int* text, uint32_t text_len, cosyvoice_prompt_t prompt)
 {
     return ctx->llm_job(text, text_len, prompt);
@@ -519,7 +529,7 @@ bool cosyvoice_tts(cosyvoice_context_t ctx, const int* text, uint32_t text_len, 
 
     if (ctx->llm_job(text, text_len, prompt))
     {
-        if (!ctx->invoke_stage_callback(COSYVOICE_STAGE_LLM_END, static_cast<int32_t>(ctx->llm_get_n_accepted_tokens())))
+        if (!ctx->invoke_stage_callback(COSYVOICE_STAGE_LLM_END, static_cast<int32_t>(ctx->llm_get_n_emitted_tokens())))
         {
             result->data = nullptr;
             result->length = 0;
@@ -533,7 +543,7 @@ bool cosyvoice_tts(cosyvoice_context_t ctx, const int* text, uint32_t text_len, 
             return false;
         }
 
-        if (ctx->token2wav(ctx->llm_get_accepted_tokens(), ctx->llm_get_n_accepted_tokens(), speed, prompt, result))
+        if (ctx->token2wav(ctx->llm_get_emitted_tokens(), ctx->llm_get_n_emitted_tokens(), speed, prompt, result))
         {
             if (!ctx->invoke_stage_callback(COSYVOICE_STAGE_TOKEN2WAV_END, 0))
             {
@@ -572,6 +582,7 @@ bool cosyvoice_tts_stream(cosyvoice_context_t ctx, const int* text, uint32_t tex
         ctx->llm_clear_accepted_tokens();
         uint32_t n_tokens = 0;
         bool final = false;
+        uint32_t emitted_total = 0;
         do
         {
             const auto chunk_tokens = ctx->get_chunk_tokens();
@@ -585,17 +596,23 @@ bool cosyvoice_tts_stream(cosyvoice_context_t ctx, const int* text, uint32_t tex
                     goto cleanup;
                 if (!ctx->llm_job_ext(text, text_len, prompt, chunk_tokens + 1, &final))
                     goto cleanup;
-                if (!ctx->invoke_stage_callback(COSYVOICE_STAGE_LLM_END, static_cast<int32_t>(ctx->llm_get_n_accepted_tokens())))
+                if (!ctx->invoke_stage_callback(COSYVOICE_STAGE_LLM_END, static_cast<int32_t>(ctx->llm_get_n_emitted_tokens())))
                     goto cleanup;
             }
 
-            n_tokens = std::min(n_tokens + chunk_tokens, ctx->llm_get_n_accepted_tokens());
+            // Chunk accounting is on the vocoder-emitted count so the loop
+            // survives an LLM chunk that produces mostly filtered silence:
+            // `llm_job_ext` returns `final=false` on a chunk budget and grows
+            // `emitted_total` by at least the tokens that pass the filter, so
+            // we always have something new to render before we can exit.
+            emitted_total = ctx->llm_get_n_emitted_tokens();
+            n_tokens = std::min(n_tokens + chunk_tokens, emitted_total);
 
             if (!ctx->invoke_stage_callback(COSYVOICE_STAGE_TOKEN2WAV_BEGIN, 0))
                 goto cleanup;
 
             cosyvoice_generated_speech result = {};
-            if (!ctx->token2wav_ext(ctx->llm_get_accepted_tokens(), n_tokens, speed, prompt, true, ctx->llm_get_n_accepted_tokens() == n_tokens, &result))
+            if (!ctx->token2wav_ext(ctx->llm_get_emitted_tokens(), n_tokens, speed, prompt, true, final && n_tokens == emitted_total, &result))
                 goto cleanup;
 
             if (!ctx->invoke_stage_callback(COSYVOICE_STAGE_TOKEN2WAV_END, 0))
@@ -604,7 +621,7 @@ bool cosyvoice_tts_stream(cosyvoice_context_t ctx, const int* text, uint32_t tex
             if (result.data && result.length > 0
                 && !callback(result.data, result.length, user_data))
                 goto cleanup;
-        } while (n_tokens != ctx->llm_get_n_accepted_tokens());
+        } while (!final || n_tokens != emitted_total);
 
         return true;
 

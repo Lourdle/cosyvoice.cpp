@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <format>
 #include <stdexcept>
 #include <vector>
 
@@ -18,6 +19,21 @@ bool cosyvoice_model_3::llm_job(const int* text, uint32_t text_len, cosyvoice_pr
     return llm_job_ext(text, text_len, prompt, UINT32_MAX, nullptr);
 }
 
+// CosyVoice3-specific acceptance: append every sampled token to the raw LLM
+// history, and mirror into the vocoder-emitted list with the FSQ silence
+// filter applied (at most `cosyvoice_max_silent_run` consecutive silent
+// tokens survive). Keeping the two lists separate is what lets the streaming
+// loop report progress in vocoder tokens while `n > limit` stays in raw LLM
+// tokens.
+void cosyvoice_model_3::llm_accept_token(int token)
+{
+    worker->tokens.push_back(token);
+    const bool silent = cv3_shared->silent_tokens.count(token) != 0;
+    worker->silent_run = silent ? worker->silent_run + 1 : 0;
+    if (worker->silent_run <= cosyvoice_max_silent_run)
+        worker->emitted_tokens.push_back(token);
+}
+
 bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt, uint32_t max_new_tokens, bool* final)
 {
     use_count_guard _guard(this);
@@ -29,6 +45,7 @@ bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoic
     auto last_prompt_crc32 = prompt_crc32;
     bool stop_reached = false;
     bool callback_stopped = false;
+    bool truncated = false;
 
     worker->stage_round = {};
     worker->stage_round.active = true;
@@ -60,8 +77,21 @@ bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoic
         {
             GGML_ASSERT(text);
 
-            // A fresh generation: restart the consecutive-silence accounting.
-            worker->silent_token_num = 0;
+            // Re-derive the vocoder-emitted list from the raw history so the
+            // silent-run filter stays consistent with the accepted tokens even
+            // when the fresh branch is entered with a warm token buffer (e.g.
+            // after an external KV cache reset). For a truly fresh session this
+            // is a no-op; the loop below then keeps both lists in sync via
+            // llm_accept_token.
+            worker->emitted_tokens.clear();
+            worker->silent_run = 0;
+            for (const int t : worker->tokens)
+            {
+                const bool silent = cv3_shared->silent_tokens.count(t) != 0;
+                worker->silent_run = silent ? worker->silent_run + 1 : 0;
+                if (worker->silent_run <= cosyvoice_max_silent_run)
+                    worker->emitted_tokens.push_back(t);
+            }
 
             const auto token_type = llm.embed_tokens_weight->type;
             const auto token_row_size = static_cast<uint32_t>(llm.embed_tokens_weight->nb[1]);
@@ -166,20 +196,24 @@ bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoic
         // First call: min/max from text input
         const auto min_len = static_cast<uint32_t>(text_len * worker->config.min_token_text_ratio);
         const auto max_len = static_cast<uint32_t>(text_len * worker->config.max_token_text_ratio);
-        const auto limit = std::min(llm_get_n_accepted_tokens() + max_new_tokens, max_len);
+        const uint32_t accepted_before = llm_get_n_accepted_tokens();
+        // Widen before adding: accepted + UINT32_MAX would wrap for a continuation
+        // that asks for "unlimited" new tokens.
+        const uint64_t requested = static_cast<uint64_t>(accepted_before) + max_new_tokens;
+        const auto limit = static_cast<uint32_t>(std::min<uint64_t>(requested, max_len));
+        // max_new_tokens is the per-call (streaming chunk) budget; only the
+        // text-length ratio cap is a hard truncation.
+        const bool hard_cap = limit == max_len;
 
-        // FSQ silent/breath token filtering: allow up to 5 consecutive silent tokens,
-        // then drop any further consecutive ones to avoid generating long silence.
-        // Reset the counter whenever a non-silent token appears. The counter is
-        // kept in the worker so it survives llm_job_ext() calls that continue
-        // the same generation across streaming chunks.
-        auto& cur_silent_token_num = worker->silent_token_num;
-        constexpr uint32_t max_silent_token_num = 5;
-        const auto& silent_tokens = cv3_shared->silent_tokens;
+        // FSQ silent/breath filtering: llm_accept_token (overridden below) keeps a
+        // running silent-run counter and mirrors tokens into emitted_tokens with
+        // the ≤5-consecutive-silence filter applied. `n` in this loop counts raw
+        // LLM steps, so `n > limit` still caps by sampled-token budget.
 
         worker->stage_round.llm_prefill_ms += prefill_mark.elapsed_ms();
         const stage_mark decode_mark;
 
+        bool hit_limit = false;
         for (uint32_t n = llm_get_n_accepted_tokens();; ++n)
         {
             llm_prepare_probs(n > min_len);
@@ -192,32 +226,16 @@ bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoic
                 break;
             }
 
-            if (silent_tokens.count(token_id))
-            {
-                ++cur_silent_token_num;
-                if (cur_silent_token_num > max_silent_token_num)
-                {
-                    if (n > limit)
-                        break;
-
-                    // Excess silence is not emitted, but the token still enters
-                    // the model state so generation can move past it instead of
-                    // re-sampling the same logits.
-                    cur = speech_emb + token_id * speech_row_size;
-                    ++worker->stage_round.llm_decode_calls;
-                    if (!llm_decode(speech_type, cur))
-                        throw std::runtime_error("Failed to decode LLM output.\n");
-                    continue;
-                }
-            }
-            else
-                cur_silent_token_num = 0;
-
+            // Every sampled token enters the model history (and the vocoder
+            // filter inside llm_accept_token); there is no separate "excess
+            // silence" fast path any more, so `n` and `tokens.size()` stay in
+            // lockstep. The vocoder-emitted list is what advances per chunk.
             llm_accept_token(token_id);
 
-            // Report the accepted token count. Returning false stops generation
-            // (like hitting a token budget) and keeps the tokens accepted so far.
-            if (!invoke_stage_callback(COSYVOICE_STAGE_LLM_TOKEN, static_cast<int32_t>(llm_get_n_accepted_tokens())))
+            // Report the current vocoder-emitted count. Returning false stops
+            // generation (like hitting a token budget) and keeps the tokens
+            // accepted so far.
+            if (!invoke_stage_callback(COSYVOICE_STAGE_LLM_TOKEN, static_cast<int32_t>(llm_get_n_emitted_tokens())))
             {
                 callback_stopped = true;
                 break;
@@ -233,13 +251,26 @@ bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoic
             }
 
             if (n > limit)
+            {
+                hit_limit = true;
                 break;
+            }
 
             cur = speech_emb + token_id * speech_row_size;
             ++worker->stage_round.llm_decode_calls;
             if (!llm_decode(speech_type, cur))
                 throw std::runtime_error("Failed to decode LLM output.\n");
         }
+
+        truncated = hit_limit && hard_cap;
+        if (truncated && !stop_reached && !callback_stopped && accepted_before < max_len)
+        {
+            auto message = std::format(
+                "LLM reached the maximum token-to-text ratio ({} tokens); synthesis was truncated.\n",
+                max_len);
+            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, message.c_str());
+        }
+
         worker->stage_round.llm_decode_ms += decode_mark.elapsed_ms();
     }
     catch (const prefill_stopped&)
@@ -265,8 +296,12 @@ bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoic
 
     const stage_mark epilogue_mark;
     worker->llm_input = nullptr;
+    // Hard truncation by max_token_text_ratio is also a completion: no further
+    // llm_job_ext call will produce useful audio, so signal it via `final` and
+    // let the caller stop streaming. The WARN above tells the difference.
+    const bool generation_complete = stop_reached || callback_stopped || truncated;
     if (final)
-        *final = stop_reached || callback_stopped;
+        *final = generation_complete;
 
     if (params.inference_buffer_policy == COSYVOICE_INFERENCE_BUFFER_POLICY_BALANCED && text != nullptr && max_new_tokens == UINT32_MAX && last_prompt_crc32 != prompt_crc32)
     {
@@ -274,7 +309,7 @@ bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoic
         llm_offload_kv_cache();
         if (worker->status != GGML_STATUS_SUCCESS) return false;
     }
-    else if (params.inference_buffer_policy == COSYVOICE_INFERENCE_BUFFER_POLICY_BALANCED && max_new_tokens != UINT32_MAX && !stop_reached)
+    else if (params.inference_buffer_policy == COSYVOICE_INFERENCE_BUFFER_POLICY_BALANCED && max_new_tokens != UINT32_MAX && !generation_complete)
     {
         llm_offload_kv_cache();
         if (worker->status != GGML_STATUS_SUCCESS) return false;
