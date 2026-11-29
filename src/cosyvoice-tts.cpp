@@ -66,6 +66,9 @@ static uint32_t decode_utf8_cp(std::string_view text, std::size_t i, std::size_t
 
 static inline bool strip_emoji(std::string_view text, string& result)
 {
+    // The TTS context is reused across requests, so this scratch buffer may
+    // still hold text from a previous run. Always start from empty.
+    result.clear();
     bool removed = false;
     bool prev_emoji = false;
     std::size_t i = 0;
