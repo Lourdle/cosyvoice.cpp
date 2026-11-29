@@ -1,4 +1,4 @@
-#include "tool_common.h"
+﻿#include "tool_common.h"
 
 #ifdef _WIN32
     #define NOMINMAX
@@ -9,9 +9,12 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cctype>
+#include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <format>
@@ -136,13 +139,27 @@ bool read_line_utf8(std::string& line)
 
 #ifdef _WIN32
 static UINT g_previous_output_cp = 0;
+static std::atomic<bool> g_console_restored{false};
+static LPTOP_LEVEL_EXCEPTION_FILTER g_previous_exception_filter = nullptr;
 
-static void restore_console_output_cp()
+// Restore the output code page exactly once. Deliberately avoids stdio and heap
+// allocation: the abort-signal and unhandled-exception paths may run in a
+// restricted context. The normal exit path flushes in restore_console_on_exit().
+static void restore_console_cp() noexcept
 {
-    std::fflush(stdout);
-    std::fflush(stderr);
+    if (g_console_restored.exchange(true))
+        return;
     if (g_previous_output_cp != 0)
         SetConsoleOutputCP(g_previous_output_cp);
+}
+
+static void restore_console_on_exit()
+{
+    if (g_console_restored.load(std::memory_order_relaxed))
+        return;
+    std::fflush(stdout);
+    std::fflush(stderr);
+    restore_console_cp();
 }
 
 static BOOL WINAPI console_ctrl_restore(DWORD ctrl_type)
@@ -154,7 +171,7 @@ static BOOL WINAPI console_ctrl_restore(DWORD ctrl_type)
     case CTRL_CLOSE_EVENT:
     case CTRL_LOGOFF_EVENT:
     case CTRL_SHUTDOWN_EVENT:
-        restore_console_output_cp();
+        restore_console_on_exit();
         break;
     default:
         break;
@@ -162,13 +179,33 @@ static BOOL WINAPI console_ctrl_restore(DWORD ctrl_type)
     return FALSE;
 }
 
+// abort() raises SIGABRT after installing a non-default handler (ggml_abort()
+// ends in abort(), and an uncaught exception reaches terminate then abort).
+// signal() resets the handler to SIG_DFL before calling it, and abort() still
+// terminates afterwards, so restoring the code page here is sufficient.
+static void abort_signal_restore(int)
+{
+    restore_console_cp();
+}
+
+// Only invoked for exceptions no frame handled (access violations and other
+// terminal faults), so restoring here does not disturb handled C++ exceptions.
+static LONG WINAPI unhandled_exception_restore(EXCEPTION_POINTERS* info)
+{
+    restore_console_cp();
+    return g_previous_exception_filter ? g_previous_exception_filter(info)
+                                       : EXCEPTION_CONTINUE_SEARCH;
+}
+
 int main(int argc, char**)
 {
     g_previous_output_cp = GetConsoleOutputCP();
     if (g_previous_output_cp != 0 && g_previous_output_cp != CP_UTF8 &&
-        std::atexit(restore_console_output_cp) == 0)
+        std::atexit(restore_console_on_exit) == 0)
     {
         SetConsoleCtrlHandler(console_ctrl_restore, TRUE);
+        std::signal(SIGABRT, abort_signal_restore);
+        g_previous_exception_filter = SetUnhandledExceptionFilter(unhandled_exception_restore);
         SetConsoleOutputCP(CP_UTF8);
     }
 
