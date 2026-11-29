@@ -1,4 +1,4 @@
-#include "cosyvoice-internal.h"
+﻿#include "cosyvoice-internal.h"
 #include "cosyvoice-model.h"
 #include "cosyvoice-kv-cache.h"
 #include "simd-kernels.h"
@@ -176,6 +176,21 @@ static void fetch_llm_probs(
     worker->raw_probs_masked = false;
 }
 
+// Copy host data into an LLM graph tensor on the backend that the scheduler
+// assigned to it. The tensor must already be allocated, so the scheduler's
+// tensor->backend mapping exists; a missing mapping is a programming error.
+static void set_llm_tensor_async(
+    cosyvoice_worker_context* worker,
+    ggml_tensor* tensor,
+    const void* data,
+    size_t offset,
+    size_t size)
+{
+    auto* backend = ggml_backend_sched_get_tensor_backend(worker->sched.get(), tensor);
+    GGML_ASSERT(backend != nullptr);
+    ggml_backend_tensor_set_async(backend, tensor, data, offset, size);
+}
+
 bool cosyvoice_model_3::llm_prefill(
     ggml_type type,
     const void* data,
@@ -198,7 +213,6 @@ bool cosyvoice_model_3::llm_prefill(
 
     auto& position_ids = worker->position_ids;
     position_ids->ne[0] = n_tokens;
-    ggml_backend_tensor_set_async(worker->backend.get(), position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, n_tokens * sizeof(int32_t));
 
     auto& gf = worker->gf;
     auto& llm_input = worker->llm_input;
@@ -207,7 +221,8 @@ bool cosyvoice_model_3::llm_prefill(
         && llm_input->type == type && n_tokens == llm_input->ne[1]
         && kv_cache->can_reuse() && !causal_mask)
     {
-        ggml_backend_tensor_set_async(worker->backend.get(), llm_input, data, 0, ggml_nbytes(llm_input));
+        set_llm_tensor_async(worker, position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, n_tokens * sizeof(int32_t));
+        set_llm_tensor_async(worker, llm_input, data, 0, ggml_nbytes(llm_input));
         kv_cache->shift_kv_node_pos(n_tokens);
     }
     else
@@ -286,10 +301,11 @@ bool cosyvoice_model_3::llm_prefill(
         }
         if (causal_mask)
             build_causal_mask(reinterpret_cast<ggml_fp16_t*>(causal_mask->data), n_tokens, total_len);
+        set_llm_tensor_async(worker, position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, n_tokens * sizeof(int32_t));
         if (emb_pos)
-            ggml_backend_tensor_set_async(worker->backend.get(), emb_pos, shared->full_position_ids.get(), 0, n_tokens * sizeof(int32_t));
+            set_llm_tensor_async(worker, emb_pos, shared->full_position_ids.get(), 0, n_tokens * sizeof(int32_t));
         kv_cache->set_input_v_idxs(worker->backend.get(), shared->full_position_ids.get() + kv_cache->cur_len, n_tokens, n_tokens);
-        ggml_backend_tensor_set_async(worker->backend.get(), llm_input, data, 0, ggml_nbytes(llm_input));
+        set_llm_tensor_async(worker, llm_input, data, 0, ggml_nbytes(llm_input));
         kv_cache->cur_len += n_tokens;
     }
 
@@ -318,7 +334,6 @@ bool cosyvoice_model_3::llm_prefill_logits(
 
     auto& position_ids = worker->position_ids;
     position_ids->ne[0] = n_tokens;
-    ggml_backend_tensor_set_async(worker->backend.get(), position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, n_tokens * sizeof(int32_t));
 
     auto& gf = worker->gf;
     auto& llm_input = worker->llm_input;
@@ -371,10 +386,11 @@ bool cosyvoice_model_3::llm_prefill_logits(
         return false;
     }
     build_causal_mask(reinterpret_cast<ggml_fp16_t*>(causal_mask->data), n_tokens, total_len);
+    set_llm_tensor_async(worker, position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, n_tokens * sizeof(int32_t));
     if (emb_pos)
-        ggml_backend_tensor_set_async(worker->backend.get(), emb_pos, shared->full_position_ids.get(), 0, n_tokens * sizeof(int32_t));
+        set_llm_tensor_async(worker, emb_pos, shared->full_position_ids.get(), 0, n_tokens * sizeof(int32_t));
     kv_cache->set_input_v_idxs(worker->backend.get(), shared->full_position_ids.get() + kv_cache->cur_len, n_tokens, n_tokens);
-    ggml_backend_tensor_set_async(worker->backend.get(), llm_input, data, 0, ggml_nbytes(llm_input));
+    set_llm_tensor_async(worker, llm_input, data, 0, ggml_nbytes(llm_input));
     kv_cache->cur_len += n_tokens;
     worker->status = ggml_backend_sched_graph_compute(worker->sched.get(), gf);
     if (worker->status == GGML_STATUS_SUCCESS)
@@ -441,7 +457,6 @@ bool cosyvoice_model_3::llm_full_forward(
 
     auto& position_ids = worker->position_ids;
     position_ids->ne[0] = n_tokens;
-    ggml_backend_tensor_set_async(worker->backend.get(), position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, n_tokens * sizeof(int32_t));
 
     const auto num_attention_heads = llm.num_attention_heads;
     const auto num_key_value_heads = llm.num_key_value_heads;
@@ -470,10 +485,11 @@ bool cosyvoice_model_3::llm_full_forward(
         return false;
     }
     build_causal_mask(reinterpret_cast<ggml_fp16_t*>(causal_mask->data), n_tokens, total_len);
+    set_llm_tensor_async(worker, position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, n_tokens * sizeof(int32_t));
     if (emb_pos)
-        ggml_backend_tensor_set_async(worker->backend.get(), emb_pos, shared->full_position_ids.get(), 0, n_tokens * sizeof(int32_t));
+        set_llm_tensor_async(worker, emb_pos, shared->full_position_ids.get(), 0, n_tokens * sizeof(int32_t));
     kv_cache->set_input_v_idxs(worker->backend.get(), shared->full_position_ids.get() + kv_cache->cur_len, n_tokens, n_tokens);
-    ggml_backend_tensor_set_async(worker->backend.get(), llm_input, data, 0, ggml_nbytes(llm_input));
+    set_llm_tensor_async(worker, llm_input, data, 0, ggml_nbytes(llm_input));
     kv_cache->cur_len += n_tokens;
 
     worker->status = ggml_backend_sched_graph_compute(worker->sched.get(), gf);
@@ -492,7 +508,6 @@ bool cosyvoice_model_3::llm_decode(ggml_type type, const void* data)
 
     auto& position_ids = worker->position_ids;
     position_ids->ne[0] = 1;
-    ggml_backend_tensor_set_async(worker->backend.get(), position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, sizeof(int32_t));
 
     auto& gf = worker->gf;
     auto& llm_input = worker->llm_input;
@@ -501,7 +516,8 @@ bool cosyvoice_model_3::llm_decode(ggml_type type, const void* data)
         && llm_input->type == type && 1 == llm_input->ne[1]
         && kv_cache->can_reuse())
     {
-        ggml_backend_tensor_set_async(worker->backend.get(), llm_input, data, 0, ggml_nbytes(llm_input));
+        set_llm_tensor_async(worker, position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, sizeof(int32_t));
+        set_llm_tensor_async(worker, llm_input, data, 0, ggml_nbytes(llm_input));
         kv_cache->shift_kv_node_pos(1);
     }
     else
@@ -548,10 +564,11 @@ bool cosyvoice_model_3::llm_decode(ggml_type type, const void* data)
             cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_ERROR, "failed to allocate the LLM graph.\n");
             return false;
         }
+        set_llm_tensor_async(worker, position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, sizeof(int32_t));
         if (emb_pos)
-            ggml_backend_tensor_set_async(worker->backend.get(), emb_pos, shared->full_position_ids.get(), 0, sizeof(int32_t));
+            set_llm_tensor_async(worker, emb_pos, shared->full_position_ids.get(), 0, sizeof(int32_t));
         kv_cache->set_input_v_idxs(worker->backend.get(), shared->full_position_ids.get() + kv_cache->cur_len, 1, 1);
-        ggml_backend_tensor_set_async(worker->backend.get(), llm_input, data, 0, ggml_nbytes(llm_input));
+        set_llm_tensor_async(worker, llm_input, data, 0, ggml_nbytes(llm_input));
         ++kv_cache->cur_len;
     }
 
