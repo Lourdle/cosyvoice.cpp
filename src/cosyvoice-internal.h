@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #if defined(_WIN32) && !defined(COSYVOICE_STATIC)
     #define COSYVOICE_API __declspec(dllexport)
@@ -12,7 +12,6 @@
 #include <vector>
 #include <utility>
 #include <memory>
-#include <string>
 #include <atomic>
 
 constexpr int kCosyVoiceGraphSize = GGML_DEFAULT_GRAPH_SIZE + 512;

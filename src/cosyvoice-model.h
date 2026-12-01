@@ -23,7 +23,7 @@ inline constexpr uint32_t cosyvoice_max_silent_run = 5;
 
 struct cosyvoice_model_shared
 {
-    cosyvoice_model_shared(const cosyvoice_context_params_v4_cpp& params);
+    cosyvoice_model_shared(const cosyvoice_model_params_t& params);
 
     ggml_context_ptr ctx;
 
@@ -36,7 +36,7 @@ struct cosyvoice_model_shared
     vector<ggml_backend_buffer_ptr> buffers;
     ggml_backend_buffer_ptr cpu_buffer;
 
-    cosyvoice_context_params_v4_cpp params;
+    cosyvoice_model_params_t params;
     ggml_backend_op_capabilities op_caps;
     bool backend_uma;
     int hift_overlap;
@@ -143,7 +143,7 @@ struct cosyvoice_worker_context
 
 struct cosyvoice_model : virtual cosyvoice_model_context, virtual cosyvoice_object_ref_counter
 {
-    cosyvoice_model(ggml_backend_t backend, const cosyvoice_context_params_v4_cpp& params);
+    cosyvoice_model(ggml_backend_t backend, const cosyvoice_model_params_t& params);
     ~cosyvoice_model();
 
     virtual void load(gguf_loader& loader) = 0;
@@ -180,7 +180,7 @@ struct cosyvoice_model : virtual cosyvoice_model_context, virtual cosyvoice_obje
     void get_generation_config(cosyvoice_generation_config_t* config);
     bool set_generation_config(const cosyvoice_generation_config_t* config);
     const char* get_instruction_prefix();
-    void get_context_params(cosyvoice_context_params_t* params);
+    void get_model_params(cosyvoice_model_params_t* params);
     const char* get_architecture();
     bool is_backend_uma();
 
@@ -234,7 +234,7 @@ struct cosyvoice_3_worker_context
 
 struct cosyvoice_model_3 : cosyvoice_model
 {
-    cosyvoice_model_3(ggml_backend_t backend, const cosyvoice_context_params_v4_cpp& params);
+    cosyvoice_model_3(ggml_backend_t backend, const cosyvoice_model_params_t& params);
     ~cosyvoice_model_3();
 
     void load(gguf_loader& loader);

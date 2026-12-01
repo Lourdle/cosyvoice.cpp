@@ -41,18 +41,7 @@ typedef enum cosyvoice_kv_cache_type
     COSYVOICE_KV_CACHE_TYPE_BF16,     ///< Store KV cache in 16-bit bfloat floating point format.
     COSYVOICE_KV_CACHE_TYPE_F8_E4M3,  ///< Store KV cache in 8-bit floating point format (E4M3).
     COSYVOICE_KV_CACHE_TYPE_COUNT     // Sentinel value.
-} cosyvoice_kv_cache_type_t, cosyvoice_llm_kv_cache_type_t;
-
-#define COSYVOICE_LLM_KV_CACHE_TYPE_F32 COSYVOICE_KV_CACHE_TYPE_F32
-#define COSYVOICE_LLM_KV_CACHE_TYPE_F16 COSYVOICE_KV_CACHE_TYPE_F16
-#define COSYVOICE_LLM_KV_CACHE_TYPE_Q8_0 COSYVOICE_KV_CACHE_TYPE_Q8_0
-#define COSYVOICE_LLM_KV_CACHE_TYPE_Q5_1 COSYVOICE_KV_CACHE_TYPE_Q5_1
-#define COSYVOICE_LLM_KV_CACHE_TYPE_Q5_0 COSYVOICE_KV_CACHE_TYPE_Q5_0
-#define COSYVOICE_LLM_KV_CACHE_TYPE_Q4_1 COSYVOICE_KV_CACHE_TYPE_Q4_1
-#define COSYVOICE_LLM_KV_CACHE_TYPE_Q4_0 COSYVOICE_KV_CACHE_TYPE_Q4_0
-#define COSYVOICE_LLM_KV_CACHE_TYPE_BF16 COSYVOICE_KV_CACHE_TYPE_BF16
-#define COSYVOICE_LLM_KV_CACHE_TYPE_F8_E4M3 COSYVOICE_KV_CACHE_TYPE_F8_E4M3
-#define COSYVOICE_LLM_KV_CACHE_TYPE_COUNT COSYVOICE_KV_CACHE_TYPE_COUNT
+} cosyvoice_kv_cache_type_t;
 
 /**
  * @brief Buffer allocation strategies for inference workloads.
@@ -224,12 +213,15 @@ typedef int (*cosyvoice_sampler_ext_t)(
 #define COSYVOICE_KV_CACHE_FALLBACK(t)     ((cosyvoice_kv_cache_type_t)(((t) >> 10) & 0x1F))
 
 /**
- * @brief Parameters used when creating a model context.
+ * @brief Flat parameters used when loading a model.
  */
-typedef struct cosyvoice_context_params
+typedef struct cosyvoice_model_params
 {
-    bool llm_use_flash_attn;  ///< Use flash attention if supported by the backend. Falls back to regular attention otherwise.
+    bool strict_seed_mode;    ///< Strictly guarantees that repeated generations with the same sampler seed produce identical results. Default: true.
+
+    bool llm_use_flash_attn;  ///< Use flash attention for the LLM if supported by the backend.
     bool flow_use_flash_attn; ///< Use flash attention for the Flow module if supported.
+    bool llm_allow_kv_cache_fallback; ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
 
     union
     {
@@ -251,7 +243,7 @@ typedef struct cosyvoice_context_params
         };
         cosyvoice_kv_cache_type_t       llm_kv_cache_type;                 ///< The data type of the KV cache in the LLM module.
     };
-    bool                                llm_allow_kv_cache_fallback; ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
+
     cosyvoice_inference_buffer_policy_t inference_buffer_policy;     ///< Controls how inference buffers are allocated and reused, which affects performance and memory usage.
 
     uint32_t n_batch;   ///< Batch size used by inference kernels.
@@ -259,27 +251,14 @@ typedef struct cosyvoice_context_params
     uint32_t seed;      ///< Seed used by the built-in sampler and noise generator RNG.
     cosyvoice_builtin_sampler_rng_policy_t builtin_sampler_rng_policy; ///< Controls how the built-in sampler RNG evolves across LLM sessions. Ignored when `sampler` is not null.
 
-    // Sampling overrides
+    uint32_t n_workers; ///< Number of workers to use for inference.
+
     union
     {
         cosyvoice_sampler_t sampler;
         cosyvoice_sampler_ext_t sampler_ext;
     }; ///< Optional custom sampler. Pass null to use the built-in sampler.
     void* sampler_ctx; ///< User context for `sampler`. Ignored when using the built-in sampler.
-} cosyvoice_context_params_t;
-
-typedef struct cosyvoice_context_params_v2
-{
-    cosyvoice_context_params_t base_params; ///< Base context parameters for backward compatibility.
-    uint32_t n_workers;                      ///< Number of workers to use for inference.
-} cosyvoice_context_params_v2_t;
-
-/**
- * @brief Extended context parameters that add DiT KV cache configuration options.
- */
-typedef struct cosyvoice_context_params_v3
-{
-    cosyvoice_context_params_v2_t base_params; ///< V2 base parameters.
 
     union
     {
@@ -305,64 +284,11 @@ typedef struct cosyvoice_context_params_v3
     uint32_t dit_kv_fixed_slots;          ///< Number of fixed (non-offloadable) DiT KV slots.
     uint32_t dit_kv_offloadable_slots;    ///< Number of offloadable DiT KV slots.
     uint32_t dit_kv_cache_length;         ///< Maximum sequence length for the DiT KV cache. 0 to use default (n_max_seq * 10).
-} cosyvoice_context_params_v3_t;
 
-/**
- * @brief Extended context parameters that add custom diffusion step configuration.
- */
-typedef struct cosyvoice_context_params_v4
-{
-    cosyvoice_context_params_v3_t base_params; ///< V3 base parameters.
-    int32_t diffusion_steps;                   ///< Number of flow-matching diffusion steps. When `<= 0`, the value comes from the `decoder.diffusion_steps` GGUF metadata (which itself defaults to 10 when absent); otherwise it is clamped to the runtime maximum.
-    uint32_t dit_kv_actual_fixed_slots;        ///< Number of physical device KV slots backing the fixed DiT KV slots. Adjacent fixed steps are grouped and share one slot, trading a small cross-step KV approximation for memory. `0` means one slot per fixed step (no sharing); clamped to `[1, dit_kv_fixed_slots]`.
-    uint32_t dit_kv_actual_offloadable_slots;  ///< Number of physical CPU KV buffers backing the offloadable DiT KV slots. Adjacent offloadable steps are grouped and share one buffer, also reducing per-step CPU round-trips. `0` means one buffer per offloadable step (no sharing); clamped to `[1, dit_kv_offloadable_slots]`.
-    bool     strict_seed_mode;                 ///< If true, strictly guarantees that repeated generations with the same sampler seed produce identical results. When false, generation skips a small prefill pass and is slightly faster, but strict seed reproducibility is no longer guaranteed. Default: true.
-} cosyvoice_context_params_v4_t;
-
-#ifdef __cplusplus
-struct cosyvoice_context_params_v2_cpp : cosyvoice_context_params_t
-{
-    uint32_t n_workers; ///< Number of workers to use for inference.
-    uint32_t reserved_tail_padding;
-};
-
-struct cosyvoice_context_params_v3_cpp : cosyvoice_context_params_v2_cpp
-{
-    union
-    {
-        struct
-        {
-#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__) || defined(_BYTE_ORDER) && (_BYTE_ORDER == _BIG_ENDIAN) || defined(__BIG_ENDIAN__) && !defined(__LITTLE_ENDIAN__) || defined(__ARMEB__) || defined(__MIPSEB__) || defined(__sparc__)
-            uint32_t                  dit_kv_cache_separate_buffers : 1; ///< If true, allocate separate buffers for the K and V caches in the DiT module. Ignored when `dit_kv_cache_type` is set to a unified format.
-            cosyvoice_kv_cache_type_t : 16;                              ///< Unused bits.
-            cosyvoice_kv_cache_type_t dit_kv_cache_fallback : 5;         ///< Fallback type when the preferred K or V type is unsupported.
-            cosyvoice_kv_cache_type_t dit_v_cache_type : 5;              ///< The data type of the V cache in the DiT module.
-            cosyvoice_kv_cache_type_t dit_k_cache_type : 5;              ///< The data type of the K cache in the DiT module.
-#else
-            cosyvoice_kv_cache_type_t dit_k_cache_type : 5;              ///< The data type of the K cache in the DiT module.
-            cosyvoice_kv_cache_type_t dit_v_cache_type : 5;              ///< The data type of the V cache in the DiT module.
-            cosyvoice_kv_cache_type_t dit_kv_cache_fallback : 5;         ///< Fallback type when the preferred K or V type is unsupported.
-            cosyvoice_kv_cache_type_t : 16;                              ///< Unused bits.
-            uint32_t                  dit_kv_cache_separate_buffers : 1; ///< If true, allocate separate buffers for the K and V caches in the DiT module. Ignored when `dit_kv_cache_type` is set to a unified format.
-#endif
-        };
-        cosyvoice_kv_cache_type_t dit_kv_cache_type;                     ///< The data type of the KV cache in the DiT module.
-    };
-    bool     dit_allow_kv_cache_fallback;  ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
-    uint32_t dit_kv_fixed_slots;           ///< Number of fixed (non-offloadable) DiT KV slots.
-    uint32_t dit_kv_offloadable_slots;     ///< Number of offloadable DiT KV slots.
-    uint32_t dit_kv_cache_length;          ///< Maximum sequence length for the DiT KV cache. 0 to use default (n_max_seq * 10).
-    uint32_t reserved_tail_padding;
-};
-
-struct cosyvoice_context_params_v4_cpp : cosyvoice_context_params_v3_cpp
-{
     int32_t  diffusion_steps;                 ///< Number of flow-matching diffusion steps. When `<= 0`, the value comes from the `decoder.diffusion_steps` GGUF metadata (which itself defaults to 10 when absent); otherwise it is clamped to the runtime maximum.
     uint32_t dit_kv_actual_fixed_slots;       ///< Number of physical device KV slots backing the fixed DiT KV slots. `0` means no sharing; clamped to `[1, dit_kv_fixed_slots]`.
     uint32_t dit_kv_actual_offloadable_slots; ///< Number of physical CPU KV buffers backing the offloadable DiT KV slots. `0` means no sharing; clamped to `[1, dit_kv_offloadable_slots]`.
-    bool     strict_seed_mode;                ///< Strictly guarantees that repeated generations with the same sampler seed produce identical results. Default: true.
-};
-#endif
+} cosyvoice_model_params_t;
 
 // ----------------------------------------------------------------------------
 // Random Seed Utility
@@ -388,35 +314,23 @@ COSYVOICE_API uint32_t cosyvoice_generate_random_seed();
  */
 typedef struct cosyvoice_runtime_params
 {
-    uint64_t memory_pool_bytes; ///< Size in bytes of the preallocated memory pool. 0 disables the pool.
+    uint64_t memory_pool_bytes; ///< Size in bytes of the preallocated memory pool. 0 reads `COSYVOICE_MEMORY_POOL_BYTES`; when that variable is unset or invalid, the pool is disabled.
+    const char* backend_path;   ///< Directory used to load backend resources. NULL uses the default search path. Only used during `cosyvoice_init_runtime()`.
+    bool skip_backend_libraries; ///< If true, do not call `ggml_backend_load_all_from_path()`; only backends already linked into the process are available.
 } cosyvoice_runtime_params_t;
 
 /**
- * @brief Initialize process-wide runtime options.
- * @param params Optional runtime parameters. When null, `COSYVOICE_MEMORY_POOL_BYTES` is used and `params_size` is ignored.
+ * @brief Initialize process-wide runtime options and backend resources.
+ * @param params Optional runtime parameters. When null, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool, the default backend path is used, and `params_size` is ignored.
  * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_runtime_params_t)`. Must match the size of a released struct version; any other value is rejected. Ignored when `params` is null.
- * @return True on success; false when the configuration is invalid, the runtime was already initialized, or pooled containers have already allocated.
+ * @return True on success; false when the configuration is invalid, the runtime was already initialized, or the pool cannot be enabled after pooled containers have allocated.
  * @note Call before loading models or tokenizers. The runtime can be initialized only once per process.
- * @note `COSYVOICE_MEMORY_POOL_BYTES` is applied when the library is loaded and takes precedence over a later call.
+ * @note `COSYVOICE_MEMORY_POOL_BYTES` is applied when the library is loaded and takes precedence over `memory_pool_bytes`; an explicit call still initializes backend resources.
+ * @note `backend_path` is only read during this call; the caller may free the string afterwards.
+ * @note When `skip_backend_libraries` is false, backend shared libraries are loaded from `backend_path` (or the default search path when `backend_path` is null). Set it to true to use only statically linked backends.
  * @note An unrecognized `params_size` is a caller error: it is rejected with a warning without consuming the one-time initialization.
  */
 COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t params_size);
-
-// ----------------------------------------------------------------------------
-// Backend Initialization API
-// ----------------------------------------------------------------------------
-
-/**
- * @brief Initialize the default backend runtime.
- * @note Call this before creating contexts when the selected backend requires explicit initialization.
- */
-COSYVOICE_API void cosyvoice_init_backend();
-
-/**
- * @brief Initialize the backend runtime using a custom directory.
- * @param dir_path Path to the backend directory used during initialization.
- */
-COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 
 // ----------------------------------------------------------------------------
 // SIMD Detection & Control API
@@ -503,45 +417,26 @@ COSYVOICE_API bool cosyvoice_set_simd_level(cosyvoice_simd_level_t level);
 // ----------------------------------------------------------------------------
 
 /**
- * @brief Fill a parameter structure with default values.
+ * @brief Fill model parameters with default values.
+ * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`.
+ * @return True on success; false when `params` is null or `params_size` is not a released struct size.
  */
-COSYVOICE_API void                cosyvoice_init_default_context_params(cosyvoice_context_params_t* params);
+COSYVOICE_API bool                cosyvoice_init_default_model_params(
+    cosyvoice_model_params_t* params,
+    size_t                    params_size
+);
 
 /**
- * @brief Load a model context from a GGUF file using default context parameters.
+ * @brief Load a model context from a GGUF file using default model parameters.
  */
-COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file(const char* filename);
+COSYVOICE_API cosyvoice_context_t cosyvoice_load_model(const char* filename);
 
 /**
- * @brief Load a model context from a GGUF file using explicit context parameters.
+ * @brief Load a model context from a GGUF file using explicit model parameters.
  */
-COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params(
+COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_with_params(
     const char*                       filename,
-    const cosyvoice_context_params_t* params
-);
-
-/**
- * @brief Load a model context from a GGUF file using extended context parameters with concurrency support.
- */
-COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v2(
-    const char*                          filename,
-    const cosyvoice_context_params_v2_t* params
-);
-
-/**
- * @brief Load a model context from a GGUF file using V3 context parameters with DiT KV cache configuration.
- */
-COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v3(
-    const char*                          filename,
-    const cosyvoice_context_params_v3_t* params
-);
-
-/**
- * @brief Load a model context from a GGUF file using V4 context parameters with custom diffusion steps.
- */
-COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v4(
-    const char*                          filename,
-    const cosyvoice_context_params_v4_t* params
+    const cosyvoice_model_params_t*   params
 );
 
 /**
@@ -556,11 +451,14 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_duplicate_context(cosyvoice_context_
 COSYVOICE_API void                cosyvoice_free(cosyvoice_context_t ctx);
 
 /**
- * @brief Retrieve the effective context parameters of a loaded model.
+ * @brief Retrieve the effective model parameters of a loaded model.
+ * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`.
+ * @return True on success; false when `params` is null or `params_size` is not a released struct size.
  */
-COSYVOICE_API void                cosyvoice_get_context_params(
-    cosyvoice_context_t         ctx,
-    cosyvoice_context_params_t* params
+COSYVOICE_API bool                cosyvoice_get_model_params(
+    cosyvoice_context_t       ctx,
+    cosyvoice_model_params_t* params,
+    size_t                    params_size
 );
 
 /**

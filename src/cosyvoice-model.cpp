@@ -43,26 +43,7 @@ static float* cosyvoice_default_noise_callback(
     return nullptr;
 }
 
-void cosyvoice_init_default_context_params(cosyvoice_context_params_t* params)
-{
-    params->flow_use_flash_attn = true;
-    params->llm_use_flash_attn = true;
-
-    params->llm_kv_cache_type = COSYVOICE_KV_CACHE_TYPE_Q8_0;
-    params->llm_allow_kv_cache_fallback = true;
-    params->inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;
-
-    params->n_batch = 256;
-    params->n_max_seq = COSYVOICE_DEFAULT_LLM_MAX_SEQ_LEN;
-
-    params->seed = cosyvoice_generate_random_seed();
-    params->builtin_sampler_rng_policy = COSYVOICE_BUILTIN_SAMPLER_RNG_POLICY_RESET_PER_SESSION;
-
-    params->sampler = nullptr;
-    params->sampler_ctx = nullptr;
-}
-
-cosyvoice_model_shared::cosyvoice_model_shared(const cosyvoice_context_params_v4_cpp& params)
+cosyvoice_model_shared::cosyvoice_model_shared(const cosyvoice_model_params_t& params)
     : params(params), ctx(nullptr), backend_uma(false), rand_noise_len(0), noise_callback(nullptr), noise_callback_ctx(nullptr) {}
 
 cosyvoice_worker_context::cosyvoice_worker_context(ggml_backend_t backend)
@@ -71,7 +52,7 @@ cosyvoice_worker_context::cosyvoice_worker_context(ggml_backend_t backend)
     gf(nullptr), llm_input(nullptr), llm_probs(nullptr), position_ids(nullptr), causal_mask(nullptr), llm_kv_cache(), dit_kv_cache(),
     status(GGML_STATUS_SUCCESS), prompt_crc32(0), sampler_seed(0), sampler(nullptr), sampler_ctx(nullptr), builtin_sampler_rng_policy(COSYVOICE_BUILTIN_SAMPLER_RNG_POLICY_RESET_PER_SESSION), nucleus_probs_capacity(0), nucleus_probs_len(0), raw_probs_masked(false) {}
 
-cosyvoice_model::cosyvoice_model(ggml_backend_t backend, const cosyvoice_context_params_v4_cpp& params)
+cosyvoice_model::cosyvoice_model(ggml_backend_t backend, const cosyvoice_model_params_t& params)
     : shared(new cosyvoice_model_shared(params)), workers(reinterpret_cast<cosyvoice_worker_context*>(malloc(sizeof(cosyvoice_worker_context) * params.n_workers)))
 {
     auto dev = ggml_backend_get_device(backend);
@@ -339,7 +320,7 @@ void cosyvoice_model_3::reset_shared_buffer(ggml_backend_buffer* new_buffer)
 cosyvoice_3_worker_context::cosyvoice_3_worker_context() :
     ctx1(ggml_init(ggml_init_params{ .mem_size = ggml_tensor_overhead() * 4, .no_alloc = true })) {}
 
-cosyvoice_model_3::cosyvoice_model_3(ggml_backend_t backend, const cosyvoice_context_params_v4_cpp& params)
+cosyvoice_model_3::cosyvoice_model_3(ggml_backend_t backend, const cosyvoice_model_params_t& params)
     : cosyvoice_model(backend, params), cv3_shared(new cosyvoice_model_3_shared), cv3_workers(new cosyvoice_3_worker_context[params.n_workers]())
 {
     cv3_worker = cv3_workers;
@@ -437,7 +418,7 @@ const char* cosyvoice_model::get_instruction_prefix()
     return shared->instruction_prefix.get();
 }
 
-void cosyvoice_model::get_context_params(cosyvoice_context_params_t* params)
+void cosyvoice_model::get_model_params(cosyvoice_model_params_t* params)
 {
     *params = shared->params;
     params->seed = worker->sampler_seed;

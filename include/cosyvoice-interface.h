@@ -23,7 +23,7 @@ struct cosyvoice_model_context
     virtual void get_default_generation_config(cosyvoice_generation_config_t* config) = 0; ///< Copy the model-default generation configuration into `config`.
     virtual void get_generation_config(cosyvoice_generation_config_t* config) = 0; ///< Copy the current active worker's generation configuration into `config`.
     virtual bool set_generation_config(const cosyvoice_generation_config_t* config) = 0; ///< Validate and apply a generation configuration to the active worker.
-    virtual void get_context_params(cosyvoice_context_params_t* params) = 0; ///< Copy the effective context parameters into `params`.
+    virtual void get_model_params(cosyvoice_model_params_t* params) = 0; ///< Copy the effective model parameters into `params`.
     virtual const char* get_instruction_prefix() = 0; ///< Get the instruction prefix expected by the current model.
     virtual const char* get_architecture() = 0; ///< Get a string identifying the current model architecture, e.g. "cosyvoice3-2512".
     virtual bool is_backend_uma() = 0; ///< Query whether the backend appears to use unified memory (UMA).

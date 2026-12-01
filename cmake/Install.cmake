@@ -7,6 +7,8 @@ set(COSYVOICE_PUBLIC_HEADERS
     include/cosyvoice.h
     include/cosyvoice-interface.h
     include/cosyvoice-lowlevel.h
+    include/cosyvoice-legacy.h
+    include/cosyvoice-lowlevel-legacy.h
 )
 
 if(NOT COSYVOICE_NO_FRONTEND)

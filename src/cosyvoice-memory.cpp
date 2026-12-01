@@ -1,9 +1,10 @@
-#include "cosyvoice-internal.h"
+﻿#include "cosyvoice-internal.h"
 #include "cosyvoice-memory.h"
 
 #include <atomic>
 #include <cctype>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
@@ -28,6 +29,9 @@ namespace
     std::atomic<std::pmr::memory_resource*> g_pool{nullptr};
     std::atomic<bool> g_small_allocated{false};
     std::mutex g_init_mutex;
+    bool g_env_checked = false;
+    bool g_env_pool_configured = false;
+    bool g_env_pool_failed = false;
 
     inline
     void log_line(ggml_log_level level, const std::string& line)
@@ -55,16 +59,6 @@ namespace
 
         out = parsed;
         return true;
-    }
-
-    constexpr std::size_t kRuntimeParamsSizes[] = { sizeof(cosyvoice_runtime_params_t) };
-
-    bool known_runtime_params_size(std::size_t size)
-    {
-        for (const auto known : kRuntimeParamsSizes)
-            if (size == known)
-                return true;
-        return false;
     }
 
     void* system_allocate(std::size_t bytes, std::size_t alignment)
@@ -129,34 +123,54 @@ namespace
         }
     }
 
-    bool init_runtime_from_env()
+    void check_env_pool_locked()
     {
-        std::lock_guard lock(g_init_mutex);
+        if (g_env_checked)
+            return;
+        g_env_checked = true;
 
         const char* env = std::getenv(kPoolBytesEnv);
-        if (!env) return false;
-
-        if (g_small_allocated.load(std::memory_order_relaxed))
-            return false;
+        if (!env)
+            return;
 
         uint64_t bytes = 0;
         if (!parse_pool_bytes(env, bytes))
         {
             log_line(GGML_LOG_LEVEL_WARN,
                 std::format("ignoring invalid {}=\"{}\".\n", kPoolBytesEnv, env));
-            return false;
+            return;
         }
 
+        g_env_pool_configured = true;
         if (bytes == 0)
         {
             log_line(GGML_LOG_LEVEL_INFO, "memory pool: disabled by COSYVOICE_MEMORY_POOL_BYTES=0.\n");
-            return true;
+            return;
         }
 
-        return enable_pool(bytes);
+        if (g_small_allocated.load(std::memory_order_relaxed))
+        {
+            log_line(GGML_LOG_LEVEL_WARN,
+                "memory pool: cannot enable after pooled containers have already allocated; "
+                "call cosyvoice_init_runtime() before loading models or tokenizers.\n");
+            g_env_pool_failed = true;
+            return;
+        }
+
+        if (!enable_pool(bytes))
+            g_env_pool_failed = true;
     }
 
-    bool g_initialized = init_runtime_from_env();
+    struct env_pool_initializer
+    {
+        env_pool_initializer()
+        {
+            std::lock_guard lock(g_init_mutex);
+            check_env_pool_locked();
+        }
+    };
+
+    env_pool_initializer g_env_pool_initializer;
 }
 
 void* cosyvoice::memory_allocate(std::size_t bytes, std::size_t alignment)
@@ -195,22 +209,24 @@ void cosyvoice::memory_deallocate(void* ptr, std::size_t bytes, std::size_t alig
         system_deallocate(ptr, alignment);
 }
 
-bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t params_size)
+bool cosyvoice_memory_pool_configure(uint64_t requested_bytes)
 {
     std::lock_guard lock(g_init_mutex);
 
-    if (params && !known_runtime_params_size(params_size))
+    check_env_pool_locked();
+
+    if (g_env_pool_configured)
     {
-        log_line(GGML_LOG_LEVEL_WARN, std::format(
-            "memory pool: ignoring cosyvoice_init_runtime: unknown params struct size {}.\n",
-            params_size));
-        return false;
+        if (requested_bytes != 0)
+            log_line(GGML_LOG_LEVEL_WARN,
+                "memory pool: COSYVOICE_MEMORY_POOL_BYTES is set; ignoring memory_pool_bytes.\n");
+        return !g_env_pool_failed;
     }
 
-    if (g_initialized)
+    if (requested_bytes == 0)
     {
-        log_line(GGML_LOG_LEVEL_WARN, "memory pool: runtime is already initialized.\n");
-        return false;
+        log_line(GGML_LOG_LEVEL_INFO, "memory pool: disabled.\n");
+        return true;
     }
 
     if (g_small_allocated.load(std::memory_order_relaxed))
@@ -218,29 +234,8 @@ bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t par
         log_line(GGML_LOG_LEVEL_WARN,
             "memory pool: cannot enable after pooled containers have already allocated; "
             "call cosyvoice_init_runtime() before loading models or tokenizers.\n");
-        g_initialized = true;
         return false;
     }
 
-    uint64_t bytes = 0;
-    if (params)
-        bytes = params->memory_pool_bytes;
-    else if (const char* env = std::getenv(kPoolBytesEnv))
-        if (!parse_pool_bytes(env, bytes))
-        {
-            log_line(GGML_LOG_LEVEL_WARN,
-                std::format("ignoring invalid {}=\"{}\".\n", kPoolBytesEnv, env));
-            g_initialized = true;
-            return false;
-        }
-
-    g_initialized = true;
-
-    if (bytes == 0)
-    {
-        log_line(GGML_LOG_LEVEL_INFO, "memory pool: disabled.\n");
-        return true;
-    }
-
-    return enable_pool(bytes);
+    return enable_pool(requested_bytes);
 }

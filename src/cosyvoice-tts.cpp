@@ -185,8 +185,8 @@ struct cosyvoice_tts_context : cosyvoice_tokenization_result_impl, cosyvoice_pro
         // We need m > o + l * (1 + r) so the prefill plus decoded speech tokens fit; solving
         // for l yields the cap below. Falling back to a single call when the budget is
         // pathological keeps behavior consistent with the pre-chunking path.
-        cosyvoice_context_params_t params;
-        ctx->get_context_params(&params);
+        cosyvoice_model_params_t params;
+        ctx->get_model_params(&params);
         cosyvoice_generation_config_t gen_config;
         ctx->get_generation_config(&gen_config);
 

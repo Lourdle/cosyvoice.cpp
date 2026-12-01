@@ -86,15 +86,6 @@ typedef bool (*cosyvoice_sched_eval_callback_t)(
 );
 
 // ----------------------------------------------------------------------------
-// Context Parameters Versioning
-// ----------------------------------------------------------------------------
-
-#define COSYVOICE_CONTEXT_PARAMS_VERSION     (0ul)
-#define COSYVOICE_CONTEXT_PARAMS_V2_VERSION  (1ul)
-#define COSYVOICE_CONTEXT_PARAMS_V3_VERSION  (2ul)
-#define COSYVOICE_CONTEXT_PARAMS_V4_VERSION  (3ul)
-
-// ----------------------------------------------------------------------------
 // Logging Utilities
 // ----------------------------------------------------------------------------
 
@@ -111,80 +102,31 @@ COSYVOICE_API void cosyvoice_log_callback_default(enum ggml_log_level level, con
 // ----------------------------------------------------------------------------
 
 /**
- * @brief Load a model context with explicit backend, threading, and context parameters.
+ * @brief Load a model context from a file with explicit backend and threading.
  * @note `backend == NULL` selects the default backend.
  * @note If `backend != NULL`, backend ownership is transferred to the created context and released by `cosyvoice_free()`.
  * @note Set `n_threads` to 0 to use hardware concurrency when available.
  */
-COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_ext(
+COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
     const char*                       filename,
-    const cosyvoice_context_params_t* params,
-    ggml_backend_t                    backend,
-    uint32_t                          n_threads,
-    uint32_t                          params_version
-);
-
-#ifdef __cplusplus
-}
-
-namespace cosyvoice::internal_utils
-{
-template<typename T, typename U>
-struct _is_same { static constexpr bool value = false; };
-template<typename T>
-struct _is_same<T, T> { static constexpr bool value = true; };
-}
-
-/**
- * @brief C++ wrapper for `cosyvoice_load_from_file_ext` that deduces the context parameter version from the type of `params`.
- * @note This overload is only available in C++ and requires the full definition of all context parameter types.
- */
-template<typename params_t>
-constexpr cosyvoice_context_t cosyvoice_load_from_file_ext(
-    const char*                       filename,
-    const params_t*                   params,
+    const cosyvoice_model_params_t*   params,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
-)
-{
-    using namespace cosyvoice::internal_utils;
-
-    if constexpr (_is_same<params_t, cosyvoice_context_params_t>::value)
-        return cosyvoice_load_from_file_ext(filename, params, backend, n_threads, COSYVOICE_CONTEXT_PARAMS_VERSION);
-    else if constexpr (_is_same<params_t, cosyvoice_context_params_v2_t>::value)
-        return cosyvoice_load_from_file_ext(filename, &params->base_params, backend, n_threads, COSYVOICE_CONTEXT_PARAMS_V2_VERSION);
-    else if constexpr (_is_same<params_t, cosyvoice_context_params_v3_t>::value)
-        return cosyvoice_load_from_file_ext(filename, &params->base_params.base_params, backend, n_threads, COSYVOICE_CONTEXT_PARAMS_V3_VERSION);
-    else if constexpr (_is_same<params_t, cosyvoice_context_params_v4_t>::value)
-        return cosyvoice_load_from_file_ext(filename, &params->base_params.base_params.base_params, backend, n_threads, COSYVOICE_CONTEXT_PARAMS_V4_VERSION);
-    else
-    {
-        static_assert(_is_same<params_t, cosyvoice_context_params_v2_cpp>::value || _is_same<params_t, cosyvoice_context_params_v3_cpp>::value || _is_same<params_t, cosyvoice_context_params_v4_cpp>::value, "Unsupported context parameter type");
-        constexpr auto version =
-            _is_same<params_t, cosyvoice_context_params_v4_cpp>::value ? COSYVOICE_CONTEXT_PARAMS_V4_VERSION :
-            _is_same<params_t, cosyvoice_context_params_v3_cpp>::value ? COSYVOICE_CONTEXT_PARAMS_V3_VERSION :
-            COSYVOICE_CONTEXT_PARAMS_V2_VERSION;
-        return cosyvoice_load_from_file_ext(filename, reinterpret_cast<const cosyvoice_context_params_t*>(params), backend, n_threads, version);
-    }
-}
-
-extern "C" {
-#endif
+);
 
 /**
- * @brief Load a model context with explicit backend, threading, and context parameters.
+ * @brief Load a model context from memory with explicit backend and threading.
  * @note `backend == NULL` selects the default backend.
  * @note If `backend != NULL`, backend ownership is transferred to the created context and released by `cosyvoice_free()`.
  * @note Set `n_threads` to 0 to use hardware concurrency when available.
  * @note After loading, the data buffer is no longer needed and can be freed by the caller.
  */
-COSYVOICE_API cosyvoice_context_t cosyvoice_load_ext(
+COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
     const void*                       data,
     size_t                            size,
-    const cosyvoice_context_params_t* params,
+    const cosyvoice_model_params_t*   params,
     ggml_backend_t                    backend,
-    uint32_t                          n_threads,
-    uint32_t                          params_version
+    uint32_t                          n_threads
 );
 
 /**
@@ -382,7 +324,7 @@ COSYVOICE_API const int* cosyvoice_llm_get_emitted_tokens(cosyvoice_context_t ct
  * @brief Run a full LLM forward pass over the given embedding rows without sampling.
  * @param type Type of the embedding rows in @p data (for example F32, or the speech-token embedding table's quantized type).
  * @param data @p n_tokens embedding rows; the row length is the speech-token embedding width.
- * @param n_tokens Number of rows. Must not exceed the context batch size (@ref cosyvoice_context_params_t::n_batch).
+ * @param n_tokens Number of rows. Must not exceed the context batch size (@ref cosyvoice_model_params_t::n_batch).
  * @param logits Optional output buffer for the teacher-forced logits in `[n_tokens][n_vocab]` row-major order.
  * @param logits_capacity Capacity of @p logits in floats. When @p logits is non-null it must be at least `n_tokens * n_vocab`.
  * @param n_vocab Output parameter for the number of logits per token.

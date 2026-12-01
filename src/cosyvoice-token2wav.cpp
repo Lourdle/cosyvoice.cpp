@@ -284,7 +284,7 @@ struct dit_sched_config
 
     const auto& operator[](int i) const { return graph_config[i]; }
 
-    dit_sched_config(const cosyvoice_context_params_v4_cpp& params, int64_t cut_len, uint32_t offset, bool streaming, bool kv_slidable, int diffusion_steps)
+    dit_sched_config(const cosyvoice_model_params_t& params, int64_t cut_len, uint32_t offset, bool streaming, bool kv_slidable, int diffusion_steps)
         : n(diffusion_steps)
     {
         if (!streaming)

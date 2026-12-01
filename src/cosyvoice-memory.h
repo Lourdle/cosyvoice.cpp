@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <forward_list>
 #include <limits>
@@ -91,3 +91,5 @@ using cosyvoice::priority_queue;
 static_assert(sizeof(string) == sizeof(std::string), "pooled string must not add per-object overhead");
 static_assert(sizeof(wstring) == sizeof(std::wstring), "pooled wstring must not add per-object overhead");
 static_assert(sizeof(vector<int>) == sizeof(std::vector<int>), "pooled vector must not add per-object overhead");
+
+bool cosyvoice_memory_pool_configure(uint64_t requested_bytes);
