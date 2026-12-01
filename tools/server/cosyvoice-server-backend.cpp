@@ -765,8 +765,8 @@ int cosyvoice_server_backend_run(server_runtime& runtime)
             kv_cache_type_to_string(runtime.actual_llm_kv_cache_type),
             runtime.has_llm_kv_cache_override ? "user override" : "default").c_str());
     {
-        cosyvoice_context_params_t ap;
-        cosyvoice_get_context_params(runtime.model_slots.front().get(), &ap);
+        cosyvoice_model_params_t ap;
+        cosyvoice_get_model_params(runtime.model_slots.front().get(), &ap, sizeof(ap));
         print_info_log(runtime.log_level, "  llm_use_flash_attn : %s\n", ap.llm_use_flash_attn ? "yes" : "no");
         print_info_log(runtime.log_level, "  flow_use_flash_attn: %s\n", ap.flow_use_flash_attn ? "yes" : "no");
     }

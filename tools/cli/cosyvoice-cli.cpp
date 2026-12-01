@@ -869,7 +869,7 @@ static void print_tts_runtime_info(
     const cli_options& options,
     cosyvoice_context_t ctx,
     ggml_backend_t backend,
-    const cosyvoice_context_params_t& context_params,
+    const cosyvoice_model_params_t& context_params,
     const cosyvoice_generation_config_t& generation_config,
     uint32_t sample_rate,
     cli_log_level log_level)
@@ -2079,7 +2079,9 @@ int tool_entry(int argc, char** argv)
     // needs the backend runtime, so it must work with no other arguments.
     if (options.list_backends)
     {
-        cosyvoice_init_backend_from_path(options.backend_path.empty() ? nullptr : options.backend_path.c_str());
+        cosyvoice_runtime_params_t runtime_params{};
+        runtime_params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
+        cosyvoice_init_runtime(&runtime_params, sizeof(runtime_params));
         return print_available_backends() ? 0 : 1;
     }
 
@@ -2247,26 +2249,27 @@ int tool_entry(int argc, char** argv)
 #endif
 
     stage_start = std::chrono::steady_clock::now();
-    cosyvoice_init_backend_from_path(options.backend_path.empty() ? nullptr : options.backend_path.c_str());
+    cosyvoice_runtime_params_t runtime_params{};
+    runtime_params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
+    cosyvoice_init_runtime(&runtime_params, sizeof(runtime_params));
     timing.backend_init_ms = elapsed_ms(stage_start, std::chrono::steady_clock::now());
 
-    cosyvoice_context_params_v4_t params_v4 = {};
-    cosyvoice_context_params_v3_t& params = params_v4.base_params;
-    cosyvoice_init_default_context_params(&params.base_params.base_params);
-    params.base_params.base_params.n_max_seq = options.max_llm_len;
-    params.base_params.base_params.llm_kv_cache_type = options.llm_kv_cache_type;
+    cosyvoice_model_params_t params = {};
+    cosyvoice_init_default_model_params(&params, sizeof(params));
+    params.n_max_seq = options.max_llm_len;
+    params.llm_kv_cache_type = options.llm_kv_cache_type;
     if (options.has_llm_flash_attn)
-        params.base_params.base_params.llm_use_flash_attn = options.llm_flash_attn;
+        params.llm_use_flash_attn = options.llm_flash_attn;
     if (options.has_flow_flash_attn)
-        params.base_params.base_params.flow_use_flash_attn = options.flow_flash_attn;
-    params.base_params.n_workers = 1;
+        params.flow_use_flash_attn = options.flow_flash_attn;
+    params.n_workers = 1;
     if (options.interactive)
     {
         if (options.has_inference_buffer_policy)
-            params.base_params.base_params.inference_buffer_policy = options.inference_buffer_policy;
+            params.inference_buffer_policy = options.inference_buffer_policy;
     }
     else
-        params.base_params.base_params.inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_SHARED;
+        params.inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_SHARED;
     if (options.interactive)
     {
         params.dit_kv_cache_type = options.dit_kv_cache_type;
@@ -2274,11 +2277,11 @@ int tool_entry(int argc, char** argv)
         params.dit_kv_offloadable_slots = options.dit_kv_offloadable_slots;
         params.dit_kv_cache_length = options.dit_kv_cache_length;
         params.dit_allow_kv_cache_fallback = true;
-        params_v4.dit_kv_actual_fixed_slots = options.dit_kv_actual_fixed_slots;
-        params_v4.dit_kv_actual_offloadable_slots = options.dit_kv_actual_offloadable_slots;
+        params.dit_kv_actual_fixed_slots = options.dit_kv_actual_fixed_slots;
+        params.dit_kv_actual_offloadable_slots = options.dit_kv_actual_offloadable_slots;
     }
-    params_v4.diffusion_steps = options.diffusion_steps;
-    params_v4.strict_seed_mode = options.strict_seed;
+    params.diffusion_steps = options.diffusion_steps;
+    params.strict_seed_mode = options.strict_seed;
     tts_seed_state seed_state;
     const bool has_seed_value = !options.seed.empty();
     const cli_options::seed_policy_mode policy = resolve_seed_policy_mode(options);
@@ -2291,14 +2294,14 @@ int tool_entry(int argc, char** argv)
             print_error_log("Error: invalid --seed value \"%s\". It should be a non-negative integer between 0 and %u.\n", options.seed.c_str(), UINT32_MAX);
             return 1;
         }
-        params.base_params.base_params.seed = seed_value;
+        params.seed = seed_value;
         seed_state.next_seed = seed_value;
         seed_state.has_next_seed = true;
     }
     else if (seed_state.fixed)
     {
         const uint32_t seed_value = cosyvoice_generate_random_seed();
-        params.base_params.base_params.seed = seed_value;
+        params.seed = seed_value;
         seed_state.next_seed = seed_value;
         seed_state.has_next_seed = true;
     }
@@ -2318,7 +2321,7 @@ int tool_entry(int argc, char** argv)
             return 1;
         }
     }
-    cosyvoice_context_handle ctx(cosyvoice_load_from_file_ext(options.model.c_str(), &params_v4, backend, options.n_threads));
+    cosyvoice_context_handle ctx(cosyvoice_load_model_ext(options.model.c_str(), &params, backend, options.n_threads));
     model_loading_spinner.stop(ctx != nullptr);
     timing.model_load_ms = elapsed_ms(stage_start, std::chrono::steady_clock::now());
     if (!ctx)
@@ -2350,8 +2353,8 @@ int tool_entry(int argc, char** argv)
     if (options.interactive && options.has_chunk_tokens)
         cosyvoice_set_chunk_tokens(ctx.get(), options.chunk_tokens);
 #endif
-    cosyvoice_context_params_t effective_params;
-    cosyvoice_get_context_params(ctx.get(), &effective_params);
+    cosyvoice_model_params_t effective_params;
+    cosyvoice_get_model_params(ctx.get(), &effective_params, sizeof(effective_params));
     cosyvoice_generation_config_t generation_config;
     cosyvoice_get_generation_config(ctx.get(), &generation_config);
     if (has_generation_overrides(options))

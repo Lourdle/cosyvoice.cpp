@@ -1,4 +1,4 @@
-﻿#ifdef _MSC_VER
+#ifdef _MSC_VER
     #define _CRT_SECURE_NO_WARNINGS
 #endif
 
@@ -474,8 +474,8 @@ bool run_llm_only(const options& opt, cosyvoice_context_t ctx, collector& col, u
     const auto result = cosyvoice_tokenization_result_create();
     const auto* emb = cosyvoice_get_word_token_embed_weight(ctx);
 
-    cosyvoice_context_params params = {};
-    cosyvoice_get_context_params(ctx, &params);
+    cosyvoice_model_params_t params = {};
+    cosyvoice_get_model_params(ctx, &params, sizeof(params));
     auto chunk_size = opt.chunk_size != 0 ? opt.chunk_size : params.n_batch;
     chunk_size = std::min<uint32_t>(chunk_size, params.n_batch);
     if (params.n_max_seq > 1)
@@ -649,8 +649,8 @@ bool run_full(const options& opt, cosyvoice_context_t ctx, collector& col)
                     row_size);
             }
 
-            cosyvoice_context_params_t params;
-            cosyvoice_get_context_params(ctx, &params);
+            cosyvoice_model_params_t params;
+            cosyvoice_get_model_params(ctx, &params, sizeof(params));
             col.collect = true;
             for (uint32_t off = 0; off < n_history; )
             {
@@ -825,7 +825,7 @@ int tool_entry(int argc, char** argv)
     printf("cosyvoice-imatrix: model=%s backend=%s mode=%s samples=%zu seed=%u\n",
         opt.model, opt.backend.c_str(), opt.llm_only ? "llm-only" : "full", opt.samples.size(), opt.seed);
 
-    cosyvoice_init_backend_from_path(nullptr);
+    cosyvoice_init_runtime(nullptr, 0);
     ggml_backend_t backend = nullptr;
     if (opt.backend == "auto")
         backend = ggml_backend_init_best();
@@ -837,14 +837,14 @@ int tool_entry(int argc, char** argv)
         return 1;
     }
 
-    cosyvoice_context_params_v4_cpp params_v4 = {};
-    cosyvoice_init_default_context_params(&params_v4);
-    params_v4.inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;
-    params_v4.n_workers = 1;
-    params_v4.seed = opt.seed;
-    params_v4.diffusion_steps = 4;
+    cosyvoice_model_params_t params = {};
+    cosyvoice_init_default_model_params(&params, sizeof(params));
+    params.inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;
+    params.n_workers = 1;
+    params.seed = opt.seed;
+    params.diffusion_steps = 4;
 
-    const cosyvoice_context_handle ctx(cosyvoice_load_from_file_ext(opt.model, &params_v4, backend, opt.threads));
+    const cosyvoice_context_handle ctx(cosyvoice_load_model_ext(opt.model, &params, backend, opt.threads));
     if (!ctx)
     {
         fprintf(stderr, "Error: failed to load the model \"%s\".\n", opt.model);

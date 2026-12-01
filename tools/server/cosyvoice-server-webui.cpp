@@ -430,8 +430,8 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         json += ",\"strict_seed\":" + std::string(runtime.strict_seed_mode ? "true" : "false");
         if (!runtime.model_slots.empty())
         {
-            cosyvoice_context_params_t actual_params;
-            cosyvoice_get_context_params(runtime.model_slots.front().get(), &actual_params);
+            cosyvoice_model_params_t actual_params;
+            cosyvoice_get_model_params(runtime.model_slots.front().get(), &actual_params, sizeof(actual_params));
             json += std::format(",\"max_llm_len\":{}", actual_params.n_max_seq);
             json += ",\"k_cache_type\":\"" + kv_cache_type_to_string(actual_params.llm_k_cache_type) + "\"";
             json += ",\"v_cache_type\":\"" + kv_cache_type_to_string(actual_params.llm_v_cache_type) + "\"";
@@ -1183,86 +1183,85 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
             return;
         }
 
-        // Build context params with defaults
-        cosyvoice_context_params_v4_cpp context_params_v4 = {};
-        cosyvoice_context_params_v3_cpp& context_params = context_params_v4;
-        context_params.dit_allow_kv_cache_fallback = true;
-        cosyvoice_init_default_context_params(&context_params);
+        // Build model params with defaults
+        cosyvoice_model_params_t params = {};
+        params.dit_allow_kv_cache_fallback = true;
+        cosyvoice_init_default_model_params(&params, sizeof(params));
 
         if (runtime.has_seed)
-            context_params.seed = runtime.seed;
-        context_params.n_workers = 1;
+            params.seed = runtime.seed;
+        params.n_workers = 1;
         bool strict_seed_mode = runtime.strict_seed_mode;
         if (body.contains("strict_seed_mode"))
             strict_seed_mode = body["strict_seed_mode"].get<bool>();
-        context_params_v4.strict_seed_mode = strict_seed_mode;
+        params.strict_seed_mode = strict_seed_mode;
 
         // Apply optional advanced config from request
         if (body.contains("llm_kv_cache_type"))
         {
             cosyvoice_kv_cache_type_t kv_type;
             if (parse_kv_cache_type_arg(body["llm_kv_cache_type"].get<std::string>(), &kv_type))
-                context_params.llm_kv_cache_type = kv_type;
+                params.llm_kv_cache_type = kv_type;
         }
         if (body.contains("dit_kv_cache_type"))
         {
             cosyvoice_kv_cache_type_t kv_type;
             if (parse_kv_cache_type_arg(body["dit_kv_cache_type"].get<std::string>(), &kv_type))
-                context_params.dit_kv_cache_type = kv_type;
+                params.dit_kv_cache_type = kv_type;
         }
         if (body.contains("dit_kv_fixed_slots"))
         {
             uint32_t v = body["dit_kv_fixed_slots"].get<uint32_t>();
-            context_params.dit_kv_fixed_slots = v;
+            params.dit_kv_fixed_slots = v;
         }
         if (body.contains("dit_kv_offloadable_slots"))
         {
             uint32_t v = body["dit_kv_offloadable_slots"].get<uint32_t>();
-            context_params.dit_kv_offloadable_slots = v;
+            params.dit_kv_offloadable_slots = v;
         }
         if (body.contains("dit_kv_actual_fixed_slots"))
         {
             uint32_t v = body["dit_kv_actual_fixed_slots"].get<uint32_t>();
-            context_params_v4.dit_kv_actual_fixed_slots = v;
+            params.dit_kv_actual_fixed_slots = v;
         }
         if (body.contains("dit_kv_actual_offloadable_slots"))
         {
             uint32_t v = body["dit_kv_actual_offloadable_slots"].get<uint32_t>();
-            context_params_v4.dit_kv_actual_offloadable_slots = v;
+            params.dit_kv_actual_offloadable_slots = v;
         }
         if (body.contains("dit_kv_cache_length"))
         {
             uint32_t v = body["dit_kv_cache_length"].get<uint32_t>();
-            context_params.dit_kv_cache_length = v;
+            params.dit_kv_cache_length = v;
         }
         if (body.contains("diffusion_steps"))
         {
             int v = body["diffusion_steps"].get<int>();
-            context_params_v4.diffusion_steps = v;
+            params.diffusion_steps = v;
         }
         if (body.contains("inference_buffer_policy"))
         {
             cosyvoice_inference_buffer_policy_t policy;
             if (parse_inference_buffer_policy_arg(body["inference_buffer_policy"].get<std::string>(), &policy))
-                context_params.inference_buffer_policy = policy;
+                params.inference_buffer_policy = policy;
         }
         if (body.contains("max_llm_len"))
         {
             uint32_t v = body["max_llm_len"].get<uint32_t>();
-            if (v > 0) context_params.n_max_seq = v;
+            if (v > 0) params.n_max_seq = v;
         }
         if (body.contains("llm_use_flash_attn"))
-            context_params.llm_use_flash_attn = body["llm_use_flash_attn"].get<bool>();
+            params.llm_use_flash_attn = body["llm_use_flash_attn"].get<bool>();
         if (body.contains("flow_use_flash_attn"))
-            context_params.flow_use_flash_attn = body["flow_use_flash_attn"].get<bool>();
+            params.flow_use_flash_attn = body["flow_use_flash_attn"].get<bool>();
 
         // Load the model - check result FIRST, then store
         uint32_t chunk_tokens_val = 0;
         if (body.contains("chunk_tokens"))
             chunk_tokens_val = body["chunk_tokens"].get<uint32_t>();
-        auto loaded_ctx = cosyvoice_load_from_file_ext(
+        auto loaded_ctx = cosyvoice_load_model_ext(
             model_path.c_str(),
-            &context_params_v4,
+            &params,
             backend,
             n_threads);
 
@@ -1279,8 +1278,8 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
 
         // Log model details
         {
-            cosyvoice_context_params_t p;
-            cosyvoice_get_context_params(loaded_ctx, &p);
+            cosyvoice_model_params_t p;
+            cosyvoice_get_model_params(loaded_ctx, &p, sizeof(p));
             log_message(runtime.log_level, server_log_level::concise, "WEBUI",
                 "Model loaded: %s (arch=%s, backend=%s, threads=%u, kv_cache_type=%s, buffer=%s, max_llm_len=%u, steps=%d)",
                 model_path.c_str(),
@@ -1311,18 +1310,17 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         // Sample rate
         runtime.sample_rate = cosyvoice_get_sample_rate(runtime.model_slots.front().get());
 
-        // Save effective DiT KV cache params (v3-specific, not available via get_context_params)
+        // Save effective DiT KV cache params
         {
-            // context_params is a cosyvoice_context_params_v3_cpp from the outer scope
-            // (defined above when building the load request)
-            const auto& cp = context_params;
-            runtime.dit_kv_fixed_slots       = cp.dit_kv_fixed_slots;
-            runtime.dit_kv_offloadable_slots = cp.dit_kv_offloadable_slots;
-            runtime.dit_kv_cache_length      = cp.dit_kv_cache_length;
-            runtime.dit_kv_actual_fixed_slots = context_params_v4.dit_kv_actual_fixed_slots;
-            runtime.dit_kv_actual_offloadable_slots = context_params_v4.dit_kv_actual_offloadable_slots;
-            runtime.diffusion_steps          = context_params_v4.diffusion_steps;
-            runtime.strict_seed_mode         = strict_seed_mode;
+            cosyvoice_model_params_t effective;
+            cosyvoice_get_model_params(loaded_ctx, &effective, sizeof(effective));
+            runtime.dit_kv_fixed_slots       = effective.dit_kv_fixed_slots;
+            runtime.dit_kv_offloadable_slots = effective.dit_kv_offloadable_slots;
+            runtime.dit_kv_cache_length      = effective.dit_kv_cache_length;
+            runtime.dit_kv_actual_fixed_slots = effective.dit_kv_actual_fixed_slots;
+            runtime.dit_kv_actual_offloadable_slots = effective.dit_kv_actual_offloadable_slots;
+            runtime.diffusion_steps          = effective.diffusion_steps;
+            runtime.strict_seed_mode         = effective.strict_seed_mode;
         }
 
         // Apply chunk_tokens if specified
@@ -1521,8 +1519,8 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
 #endif
     if (!runtime.model_slots.empty())
     {
-        cosyvoice_context_params_t ap;
-        cosyvoice_get_context_params(runtime.model_slots.front().get(), &ap);
+        cosyvoice_model_params_t ap;
+        cosyvoice_get_model_params(runtime.model_slots.front().get(), &ap, sizeof(ap));
         print_info_log(runtime.log_level, "  llm_use_flash_attn : %s\n", ap.llm_use_flash_attn ? "yes" : "no");
         print_info_log(runtime.log_level, "  flow_use_flash_attn: %s\n", ap.flow_use_flash_attn ? "yes" : "no");
     }

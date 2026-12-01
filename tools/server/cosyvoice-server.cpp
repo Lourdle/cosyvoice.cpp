@@ -265,35 +265,41 @@ static std::string derive_served_model_name(const std::string& model_path)
     return model_path.substr(start, end - start);
 }
 
+static void init_backend_runtime(const server_options& options)
+{
+    cosyvoice_runtime_params_t params{};
+    params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
+    cosyvoice_init_runtime(&params, sizeof(params));
+}
+
 static bool init_model_context(const server_options& options, ggml_backend_t backend, server_runtime* runtime)
 {
-    cosyvoice_context_params_v4_cpp context_params_v4 = {};
-    cosyvoice_context_params_v3_cpp& context_params = context_params_v4;
-    context_params.dit_allow_kv_cache_fallback = true;
-    cosyvoice_init_default_context_params(&context_params);
-    context_params.inference_buffer_policy = options.inference_buffer_policy;
-    context_params.n_max_seq = options.max_llm_len;
-    context_params.llm_kv_cache_type = options.llm_kv_cache_type;
+    cosyvoice_model_params_t params = {};
+    params.dit_allow_kv_cache_fallback = true;
+    cosyvoice_init_default_model_params(&params, sizeof(params));
+    params.inference_buffer_policy = options.inference_buffer_policy;
+    params.n_max_seq = options.max_llm_len;
+    params.llm_kv_cache_type = options.llm_kv_cache_type;
     if (options.has_llm_flash_attn)
-        context_params.llm_use_flash_attn = options.llm_flash_attn;
+        params.llm_use_flash_attn = options.llm_flash_attn;
     if (options.has_flow_flash_attn)
-        context_params.flow_use_flash_attn = options.flow_flash_attn;
-    context_params.dit_kv_cache_type = options.dit_kv_cache_type;
-    context_params.dit_kv_fixed_slots = options.dit_kv_fixed_slots;
-    context_params.dit_kv_offloadable_slots = options.dit_kv_offloadable_slots;
-    context_params.dit_kv_cache_length = options.dit_kv_cache_length;
-    context_params_v4.diffusion_steps = options.diffusion_steps;
-    context_params_v4.dit_kv_actual_fixed_slots = options.dit_kv_actual_fixed_slots;
-    context_params_v4.dit_kv_actual_offloadable_slots = options.dit_kv_actual_offloadable_slots;
-    context_params_v4.strict_seed_mode = options.strict_seed;
+        params.flow_use_flash_attn = options.flow_flash_attn;
+    params.dit_kv_cache_type = options.dit_kv_cache_type;
+    params.dit_kv_fixed_slots = options.dit_kv_fixed_slots;
+    params.dit_kv_offloadable_slots = options.dit_kv_offloadable_slots;
+    params.dit_kv_cache_length = options.dit_kv_cache_length;
+    params.diffusion_steps = options.diffusion_steps;
+    params.dit_kv_actual_fixed_slots = options.dit_kv_actual_fixed_slots;
+    params.dit_kv_actual_offloadable_slots = options.dit_kv_actual_offloadable_slots;
+    params.strict_seed_mode = options.strict_seed;
     if (options.has_seed)
-        context_params.seed = options.seed;
-    context_params.n_workers = options.concurrency;
+        params.seed = options.seed;
+    params.n_workers = options.concurrency;
 
     runtime->model_slots.reserve(options.concurrency);
-    runtime->model_slots.emplace_back(cosyvoice_load_from_file_ext(
+    runtime->model_slots.emplace_back(cosyvoice_load_model_ext(
         options.model.c_str(),
-        &context_params_v4,
+        &params,
         backend,
         options.n_threads));
 
@@ -303,13 +309,15 @@ static bool init_model_context(const server_options& options, ggml_backend_t bac
         return false;
     }
 
-    // Save effective DiT KV cache params from the context used to load
-    runtime->dit_kv_fixed_slots = context_params.dit_kv_fixed_slots;
-    runtime->dit_kv_offloadable_slots = context_params.dit_kv_offloadable_slots;
-    runtime->dit_kv_cache_length = context_params.dit_kv_cache_length;
-    runtime->dit_kv_actual_fixed_slots = context_params_v4.dit_kv_actual_fixed_slots;
-    runtime->dit_kv_actual_offloadable_slots = context_params_v4.dit_kv_actual_offloadable_slots;
-    runtime->diffusion_steps = context_params_v4.diffusion_steps;
+    // Save effective DiT KV cache params
+    cosyvoice_model_params_t effective;
+    cosyvoice_get_model_params(runtime->model_slots.front().get(), &effective, sizeof(effective));
+    runtime->dit_kv_fixed_slots = effective.dit_kv_fixed_slots;
+    runtime->dit_kv_offloadable_slots = effective.dit_kv_offloadable_slots;
+    runtime->dit_kv_cache_length = effective.dit_kv_cache_length;
+    runtime->dit_kv_actual_fixed_slots = effective.dit_kv_actual_fixed_slots;
+    runtime->dit_kv_actual_offloadable_slots = effective.dit_kv_actual_offloadable_slots;
+    runtime->diffusion_steps = effective.diffusion_steps;
 
     return true;
 }
@@ -437,7 +445,7 @@ static bool build_runtime(const server_options& options, server_runtime* runtime
     runtime->seed_rng.seed(cosyvoice_generate_random_seed());
     runtime->slot_in_use.resize(runtime->concurrency, false);
 
-    cosyvoice_init_backend_from_path(options.backend_path.empty() ? nullptr : options.backend_path.c_str());
+    init_backend_runtime(options);
 
     ggml_backend_t backend = nullptr;
     if (options.backend == "auto")
@@ -456,8 +464,8 @@ static bool build_runtime(const server_options& options, server_runtime* runtime
         return false;
 
     {
-        cosyvoice_context_params_t actual_params;
-        cosyvoice_get_context_params(runtime->model_slots.front().get(), &actual_params);
+        cosyvoice_model_params_t actual_params;
+        cosyvoice_get_model_params(runtime->model_slots.front().get(), &actual_params, sizeof(actual_params));
         runtime->has_llm_kv_cache_override  = options.has_llm_kv_cache_type;
         runtime->requested_llm_kv_cache_type = options.llm_kv_cache_type;
         runtime->actual_llm_kv_cache_type    = actual_params.llm_kv_cache_type;
@@ -525,7 +533,7 @@ static bool webui_build_runtime(const server_options& options, server_runtime* r
     runtime->seed_rng.seed(cosyvoice_generate_random_seed());
     runtime->slot_in_use.resize(runtime->concurrency, false);
 
-    cosyvoice_init_backend_from_path(options.backend_path.empty() ? nullptr : options.backend_path.c_str());
+    init_backend_runtime(options);
 
     ggml_backend_t backend = nullptr;
     if (options.backend == "auto")
@@ -612,7 +620,7 @@ int tool_entry(int argc, char** argv)
         server_runtime runtime;
         server_options  empty_opts;
 
-        cosyvoice_init_backend_from_path(nullptr);
+        cosyvoice_init_runtime(nullptr, 0);
 
         runtime.host       = empty_opts.host;
         runtime.port       = empty_opts.port;
@@ -1107,7 +1115,7 @@ int tool_entry(int argc, char** argv)
             runtime.log_level = get_log_level(options);
 
             // Init backend early — needed even without a model so the user can load one later via the WebUI
-            cosyvoice_init_backend_from_path(options.backend_path.empty() ? nullptr : options.backend_path.c_str());
+            init_backend_runtime(options);
 
             // Load model if given (voices are optional in WebUI mode)
             if (!options.model.empty())
