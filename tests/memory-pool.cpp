@@ -3,6 +3,7 @@
 #include "tool_common.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -113,11 +114,62 @@ namespace
         std::printf("PASS: memory pool initialized once and concurrent normalization matched\n");
         return 0;
     }
+
+    int run_zero()
+    {
+        cosyvoice_runtime_params_t params{};
+        params.memory_pool_bytes = 0;
+        if (!cosyvoice_init_runtime(&params, sizeof(params)))
+        {
+            std::printf("FAIL: zero memory_pool_bytes was rejected\n");
+            return 1;
+        }
+
+        if (cosyvoice_init_runtime(&params, sizeof(params)))
+        {
+            std::printf("FAIL: repeated zero memory_pool_bytes initialization was accepted\n");
+            return 1;
+        }
+
+        if (normalize(kSample).empty())
+        {
+            std::printf("FAIL: normalization produced empty output\n");
+            return 1;
+        }
+
+        std::printf("PASS: zero memory_pool_bytes initialized once (environment or disabled)\n");
+        return 0;
+    }
+
+    int run_legacy()
+    {
+        cosyvoice_runtime_params_t params{};
+        params.memory_pool_bytes = 0;
+        constexpr std::size_t legacy_size = offsetof(cosyvoice_runtime_params_t, backend_path);
+        if (!cosyvoice_init_runtime(&params, legacy_size))
+        {
+            std::printf("FAIL: legacy runtime params struct size was rejected\n");
+            return 1;
+        }
+
+        if (cosyvoice_init_runtime(&params, sizeof(params)))
+        {
+            std::printf("FAIL: repeated legacy runtime initialization was accepted\n");
+            return 1;
+        }
+
+        std::printf("PASS: legacy runtime params struct size accepted\n");
+        return 0;
+    }
 }
 
 int tool_entry(int argc, char** argv)
 {
     if (argc > 1 && std::strcmp(argv[1], "late") == 0)
         return run_late();
+    if (argc > 1 && std::strcmp(argv[1], "zero") == 0)
+        return run_zero();
+    if (argc > 1 && std::strcmp(argv[1], "legacy") == 0)
+        return run_legacy();
     return run_early();
 }

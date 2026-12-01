@@ -46,8 +46,8 @@ bool parse(const char* s, T& out)
 
 int run(const options& opt)
 {
-    cosyvoice_context_params_v4_cpp params = {};
-    cosyvoice_init_default_context_params(&params);
+    cosyvoice_model_params_t params = {};
+    cosyvoice_init_default_model_params(&params, sizeof(params));
     params.n_max_seq = 8192;
     params.n_batch = 256;
     params.strict_seed_mode = true;
@@ -60,7 +60,7 @@ int run(const options& opt)
         return 2;
     }
 
-    cosyvoice_context_handle ctx(cosyvoice_load_from_file_ext(opt.model, &params, backend, opt.threads));
+    cosyvoice_context_handle ctx(cosyvoice_load_model_ext(opt.model, &params, backend, opt.threads));
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.model);
@@ -182,6 +182,6 @@ int tool_entry(int argc, char** argv)
         return 2;
     }
 
-    cosyvoice_init_backend_from_path(nullptr);
+    cosyvoice_init_runtime(nullptr, 0);
     return run(opt);
 }

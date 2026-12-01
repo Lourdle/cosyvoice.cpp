@@ -72,8 +72,8 @@ bool delete_file(const char* path)
 
 bool run(const options& opt, bool& zero_copy, size_t& file_size, captured& cap)
 {
-    cosyvoice_context_params_v4_cpp params = {};
-    cosyvoice_init_default_context_params(&params);
+    cosyvoice_model_params_t params = {};
+    cosyvoice_init_default_model_params(&params, sizeof(params));
     params.n_max_seq = 256;
     params.n_batch = 256;
     params.diffusion_steps = 4;
@@ -96,7 +96,7 @@ bool run(const options& opt, bool& zero_copy, size_t& file_size, captured& cap)
         return false;
     }
 
-    const cosyvoice_context_t ctx = cosyvoice_load_from_file_ext(opt.work, &params, backend, opt.threads);
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.work, &params, backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.work);
@@ -205,7 +205,7 @@ int tool_entry(int argc, char** argv)
         return 2;
     }
 
-    cosyvoice_init_backend_from_path(nullptr);
+    cosyvoice_init_runtime(nullptr, 0);
 
     std::error_code ec;
     // An existing work file is used as is; this allows hard-linking it to the source

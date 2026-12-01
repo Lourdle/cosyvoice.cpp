@@ -72,8 +72,8 @@ void set_env(const char* name, const char* value)
 
 bool run(const options& opt, result& out)
 {
-    cosyvoice_context_params_v4_cpp params = {};
-    cosyvoice_init_default_context_params(&params);
+    cosyvoice_model_params_t params = {};
+    cosyvoice_init_default_model_params(&params, sizeof(params));
     params.n_max_seq = 256;
     params.n_batch = 256;
     params.diffusion_steps = 4;
@@ -88,7 +88,7 @@ bool run(const options& opt, result& out)
         return false;
     }
 
-    const cosyvoice_context_t ctx = cosyvoice_load_from_file_ext(opt.model, &params, backend, opt.threads);
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params, backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.model);
@@ -159,7 +159,7 @@ int tool_entry(int argc, char** argv)
         return 2;
     }
 
-    cosyvoice_init_backend_from_path(nullptr);
+    cosyvoice_init_runtime(nullptr, 0);
 
     set_env("COSYVOICE_NO_MMAP_ZEROCOPY", nullptr);
     result zero_copy;

@@ -137,7 +137,7 @@ int tool_entry(int argc, char** argv)
     // An instruction selects instruct mode; no instruction (omitted or "-") is zero-shot.
     const bool zero_shot = !opt.instr || !opt.instr[0] || eq(opt.instr, "-");
 
-    cosyvoice_init_backend_from_path(nullptr);
+    cosyvoice_init_runtime(nullptr, 0);
     const ggml_backend_t backend = ggml_backend_init_by_name(opt.device, nullptr);
     if (!backend)
     {
@@ -145,14 +145,14 @@ int tool_entry(int argc, char** argv)
         return 2;
     }
 
-    cosyvoice_context_params_v4_cpp params_v4 = {};
-    cosyvoice_init_default_context_params(&params_v4);
+    cosyvoice_model_params_t params_v4 = {};
+    cosyvoice_init_default_model_params(&params_v4, sizeof(params_v4));
     params_v4.dit_allow_kv_cache_fallback = true;
     params_v4.inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;
     params_v4.diffusion_steps = opt.diffusion_steps;
     params_v4.strict_seed_mode = true;
     params_v4.seed = opt.seed;
-    const cosyvoice_context_t ctx = cosyvoice_load_from_file_ext(opt.model, &params_v4, backend, opt.threads);
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params_v4, backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.model);

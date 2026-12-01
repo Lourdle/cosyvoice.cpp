@@ -59,8 +59,8 @@ bool parse(const char* s, T& out)
 
 int run_phase(const options& opt, const char* name, bool dit_offload)
 {
-    cosyvoice_context_params_v4_cpp params = {};
-    cosyvoice_init_default_context_params(&params);
+    cosyvoice_model_params_t params = {};
+    cosyvoice_init_default_model_params(&params, sizeof(params));
     params.n_max_seq = 256;
     params.n_batch = 256;
     params.diffusion_steps = 4;
@@ -81,7 +81,7 @@ int run_phase(const options& opt, const char* name, bool dit_offload)
         std::fprintf(stderr, "%s: backend %s unavailable\n", name, opt.device);
         return 2;
     }
-    const cosyvoice_context_t ctx = cosyvoice_load_from_file_ext(opt.model, &params, backend, opt.threads);
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params, backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "%s: failed to load %s\n", name, opt.model);
@@ -188,7 +188,7 @@ int tool_entry(int argc, char** argv)
         return 2;
     }
 
-    cosyvoice_init_backend_from_path(nullptr);
+    cosyvoice_init_runtime(nullptr, 0);
 
     const int dit = run_phase(opt, "dit-offload", true);
     if (dit == 2) return 2;
