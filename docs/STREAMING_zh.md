@@ -41,7 +41,7 @@ DiT KV 缓存参数通过 CLI/server 的 `--dit-kv-*` 参数配置（context 参
 - `--dit-kv-actual-offloadable-slots`：支撑可卸载槽位的物理 CPU 缓冲区数（相邻步共享一个）。`0` = 不共享。默认：`0`。
 - `--dit-kv-cache-length`：缓存保留的最大序列位置数。默认：`0` = 最大 LLM 长度 × 10。
 
-扩散步数来自模型的 `decoder.diffusion_steps` GGUF 元数据（缺失时默认为 10）。可在加载时通过 `cosyvoice_context_params_v4_t::diffusion_steps` 覆盖——CLI/Server 对应 `--diffusion-steps`（传 `<= 0` 表示沿用元数据值）；任何取值都会被裁剪到运行时上限 50。实际生效值可用 `cosyvoice_get_diffusion_steps()` 查询。
+扩散步数来自模型的 `decoder.diffusion_steps` GGUF 元数据（缺失时默认为 10）。可在加载时通过 `cosyvoice_model_params_t::diffusion_steps` 覆盖——CLI/Server 对应 `--diffusion-steps`（传 `<= 0` 表示沿用元数据值）；任何取值都会被裁剪到运行时上限 50。实际生效值可用 `cosyvoice_get_diffusion_steps()` 查询。
 
 建议的起点（共 10 个扩散步）：
 
@@ -61,4 +61,4 @@ DiT KV 缓存参数通过 CLI/server 的 `--dit-kv-*` 参数配置（context 参
 - `balanced`：与 `shared` 类似，但在 LLM 推理完成后将下次可复用的 LLM KV 缓存卸载到 CPU。
 - `dedicated`：完全独立分配。LLM KV 缓存驻留设备可快速复用——流式推理建议使用此模式。
 
-Buffer 策略是 context 参数，可通过 `cosyvoice_context_params_v4_t` 配置（CLI/server 对应 `--inference-buffer-policy`，WebUI 亦可设置）。
+Buffer 策略是 context 参数，可通过 `cosyvoice_model_params_t` 配置（CLI/server 对应 `--inference-buffer-policy`，WebUI 亦可设置）。

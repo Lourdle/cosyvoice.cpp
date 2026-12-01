@@ -16,7 +16,7 @@ struct cosyvoice_model_context
     virtual void get_default_generation_config(cosyvoice_generation_config_t* config) = 0;
     virtual void get_generation_config(cosyvoice_generation_config_t* config) = 0;
     virtual bool set_generation_config(const cosyvoice_generation_config_t* config) = 0;
-    virtual void get_context_params(cosyvoice_context_params_t* params) = 0;
+    virtual void get_model_params(cosyvoice_model_params_t* params) = 0;
     virtual const char* get_architecture() = 0;
     virtual const char* get_instruction_prefix() = 0;
     virtual bool is_backend_uma() = 0;
@@ -202,17 +202,17 @@ Validates and applies generation configuration.
 
 `true` on success; otherwise `false`.
 
-## cosyvoice_model_context::get_context_params
+## cosyvoice_model_context::get_model_params
 
 ### Syntax
 
 ```cpp
-virtual void get_context_params(cosyvoice_context_params_t* params) = 0;
+virtual void get_model_params(cosyvoice_model_params_t* params) = 0;
 ```
 
 ### Description
 
-Copies effective context parameters.
+Copies effective model parameters.
 
 ### Parameters
 

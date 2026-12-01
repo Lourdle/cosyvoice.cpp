@@ -1,6 +1,16 @@
 ﻿# cosyvoice-lowlevel.h API 参考
 
-本文档覆盖 `include/cosyvoice-lowlevel.h` 中声明的全部公开符号。
+本文档覆盖 `include/cosyvoice-lowlevel.h` 中的主要公开符号。迁移到 `cosyvoice-lowlevel-legacy.h` 的旧版上下文参数加载符号仍保留在下方 legacy 章节中，供迁移参考。
+
+## 弃用 / Legacy 底层 API
+
+以下底层加载符号已弃用。它们为了源码兼容性仍会导出，但声明位于 `cosyvoice-lowlevel-legacy.h`：
+
+- `COSYVOICE_CONTEXT_PARAMS_VERSION`、`COSYVOICE_CONTEXT_PARAMS_V2_VERSION`、`COSYVOICE_CONTEXT_PARAMS_V3_VERSION`、`COSYVOICE_CONTEXT_PARAMS_V4_VERSION`
+- `cosyvoice_load_from_file_ext`
+- `cosyvoice_load_ext`
+
+新代码应使用 `cosyvoice_load_model_ext()` 和 `cosyvoice_load_model_from_memory()`。
 
 ## cosyvoice_tokenization_result_t
 
@@ -160,7 +170,71 @@ COSYVOICE_API void cosyvoice_log_callback_default(enum ggml_log_level level, con
 
 无返回值。
 
+## cosyvoice_load_model_ext
+
+### 语法
+
+```c
+COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
+    const char*                       filename,
+    const cosyvoice_model_params_t*   params,
+    ggml_backend_t                    backend,
+    uint32_t                          n_threads
+);
+```
+
+### 说明
+
+使用显式后端与线程配置，从 GGUF 文件加载模型上下文，参数为扁平的 `cosyvoice_model_params_t`。
+
+### 参数
+
+- `filename`：模型文件路径。
+- `params`：模型参数。传 `NULL` 使用默认参数。
+- `backend`：可选后端句柄。
+- `n_threads`：CPU 线程数；传 `0` 时在可用情况下使用硬件并发数。
+
+### 返回值
+
+成功返回上下文句柄，失败返回 `NULL`。
+
+## cosyvoice_load_model_from_memory
+
+### 语法
+
+```c
+COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
+    const void*                       data,
+    size_t                            size,
+    const cosyvoice_model_params_t*   params,
+    ggml_backend_t                    backend,
+    uint32_t                          n_threads
+);
+```
+
+### 说明
+
+从内存中的 GGUF 缓冲区加载模型上下文，参数为扁平的 `cosyvoice_model_params_t`。
+
+### 参数
+
+- `data`：内存中的模型 GGUF 数据指针。
+- `size`：数据字节大小。
+- `params`：模型参数。传 `NULL` 使用默认参数。
+- `backend`：可选后端句柄。
+- `n_threads`：CPU 线程数；传 `0` 时自动使用硬件并发数。
+
+### 返回值
+
+成功返回上下文句柄，失败返回 `NULL`。
+
+### 备注
+
+加载完成后，数据缓冲区可由调用方释放。
+
 ## cosyvoice_load_from_file_ext
+
+> **已弃用：** `cosyvoice-lowlevel-legacy.h` 中的旧版底层加载接口。请使用 `cosyvoice_load_model_ext()`。
 
 ### 语法
 
@@ -175,6 +249,8 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_ext(
 ```
 
 ### 说明
+
+`cosyvoice-lowlevel-legacy.h` 中声明的旧版上下文参数加载 API。
 
 使用显式后端与线程配置加载模型。
 
@@ -199,6 +275,8 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_ext(
 
 ## cosyvoice_load_ext
 
+> **已弃用：** `cosyvoice-lowlevel-legacy.h` 中的旧版底层加载接口。请使用 `cosyvoice_load_model_from_memory()`。
+
 ### 语法
 
 ```c
@@ -213,6 +291,8 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_ext(
 ```
 
 ### 说明
+
+`cosyvoice-lowlevel-legacy.h` 中声明的旧版上下文参数加载 API。
 
 从内存缓冲区加载模型上下文，支持显式后端、线程和参数版本控制。
 
@@ -749,7 +829,7 @@ COSYVOICE_API bool cosyvoice_llm_full_forward(
 - `ctx`：模型上下文。
 - `type`：`data` 中嵌入行的类型（例如 F32，或语音 token 嵌入表本身的量化类型）。
 - `data`：`n_tokens` 行嵌入数据；行宽为语音 token 嵌入宽度。
-- `n_tokens`：行数。不得超过上下文批大小（`cosyvoice_context_params_t::n_batch`）。
+- `n_tokens`：行数。不得超过上下文批大小（`cosyvoice_model_params_t::n_batch`）。
 - `logits`：可选的 teacher-forced logits 输出缓冲区，布局为 `[n_tokens][n_vocab]` 行优先。
 - `logits_capacity`：`logits` 的容量（float 数）。`logits` 非 `NULL` 时至少为 `n_tokens * n_vocab`。
 - `n_vocab`：接收每个 token 的 logits 数量。

@@ -144,7 +144,7 @@ The value is a size in bytes:
 - `N > 0` —?enable the pool with an `N`-byte initial arena; the size is rounded up to the arena alignment (64 KiB).
 - negative or not a number —?disabled with a warning.
 
-The pool is process-global and can be initialized only once. The environment variable is applied when the library is loaded, before any library call, so it must be set before the process starts. `cosyvoice_init_runtime()` can be used instead of the variable; because the variable is applied at load, it takes precedence over a later explicit call, which is rejected as already initialized. Enabling the pool after pooled containers have already allocated is rejected with a warning and leaves the system allocator active.
+The pool is process-global and can be initialized only once. The environment variable is applied when the library is loaded, before any library call, so it must be set before the process starts. `cosyvoice_init_runtime()` can be used instead of the variable; a valid variable value takes precedence over `memory_pool_bytes`, while the explicit call still initializes backend resources. When the variable is unset or invalid and `memory_pool_bytes` is `0`, the pool is disabled. Enabling the pool after pooled containers have already allocated is rejected with a warning and leaves the system allocator active.
 
 Pool setup and teardown are process-lifetime: the arena is not returned to the OS and is reused for the life of the process. The pool does not cover ggml/backend tensors, ICU-internal allocations, or `tools/`/`tests/` code. The startup banner and any warnings are printed once when the library is loaded, before the verbose log filter is installed, so they are visible even without `COSYVOICE_LOG_VERBOSE`.
 

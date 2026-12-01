@@ -41,7 +41,7 @@ DiT KV cache parameters are configured via CLI/server `--dit-kv-*` flags (contex
 - `--dit-kv-actual-offloadable-slots`: Physical CPU buffers backing the offloadable slots (adjacent steps share one). `0` = no sharing. Default: `0`.
 - `--dit-kv-cache-length`: Maximum sequence positions kept in the cache. Default: `0` = max LLM length × 10.
 
-The number of diffusion steps is read from the model's `decoder.diffusion_steps` GGUF metadata (defaulting to 10 when absent). It can be overridden at load time via `cosyvoice_context_params_v4_t::diffusion_steps` — `--diffusion-steps` on the CLI/server (pass `<= 0` to keep the metadata value); any value is clamped to the runtime maximum of 50. Query the effective count with `cosyvoice_get_diffusion_steps()`.
+The number of diffusion steps is read from the model's `decoder.diffusion_steps` GGUF metadata (defaulting to 10 when absent). It can be overridden at load time via `cosyvoice_model_params_t::diffusion_steps` — `--diffusion-steps` on the CLI/server (pass `<= 0` to keep the metadata value); any value is clamped to the runtime maximum of 50. Query the effective count with `cosyvoice_get_diffusion_steps()`.
 
 Suggested starting points (10 diffusion steps total):
 
@@ -61,4 +61,4 @@ The inference engine uses a buffer policy that controls how intermediate tensors
 - `balanced`: Like `shared`, but offloads reusable LLM KV cache to CPU after LLM inference completes.
 - `dedicated`: Fully independent buffers. LLM KV cache persists on device and can be reused quickly across steps — recommended for streaming.
 
-The buffer policy is a context parameter, configurable via `cosyvoice_context_params_v4_t` (`--inference-buffer-policy` on the CLI/server / WebUI).
+The buffer policy is a context parameter, configurable via `cosyvoice_model_params_t` (`--inference-buffer-policy` on the CLI/server / WebUI).

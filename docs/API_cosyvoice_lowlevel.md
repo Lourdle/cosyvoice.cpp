@@ -1,6 +1,16 @@
 ﻿# cosyvoice-lowlevel.h API Reference
 
-This page documents all public symbols declared in `include/cosyvoice-lowlevel.h`.
+This page documents the primary public symbols declared in `include/cosyvoice-lowlevel.h`. Legacy context-parameter loading symbols moved to `cosyvoice-lowlevel-legacy.h` remain in the legacy sections below for migration reference.
+
+## Deprecated / Legacy Low-Level API
+
+The following low-level loading symbols are deprecated. They remain exported for source compatibility but are declared in `cosyvoice-lowlevel-legacy.h`:
+
+- `COSYVOICE_CONTEXT_PARAMS_VERSION`, `COSYVOICE_CONTEXT_PARAMS_V2_VERSION`, `COSYVOICE_CONTEXT_PARAMS_V3_VERSION`, and `COSYVOICE_CONTEXT_PARAMS_V4_VERSION`
+- `cosyvoice_load_from_file_ext`
+- `cosyvoice_load_ext`
+
+New code should use `cosyvoice_load_model_ext()` and `cosyvoice_load_model_from_memory()`.
 
 ## cosyvoice_tokenization_result_t
 
@@ -160,7 +170,71 @@ Default GGML log callback used by runtime.
 
 No return value.
 
+## cosyvoice_load_model_ext
+
+### Syntax
+
+```c
+COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
+    const char*                       filename,
+    const cosyvoice_model_params_t*   params,
+    ggml_backend_t                    backend,
+    uint32_t                          n_threads
+);
+```
+
+### Description
+
+Loads a model context from a GGUF file with explicit backend and threading parameters using flat model parameters.
+
+### Parameters
+
+- `filename`: Model path.
+- `params`: Model parameters. `NULL` uses defaults.
+- `backend`: Optional backend handle. If non-null, ownership is transferred to the created context.
+- `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
+
+### Returns
+
+Context handle on success; `NULL` on failure.
+
+## cosyvoice_load_model_from_memory
+
+### Syntax
+
+```c
+COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
+    const void*                       data,
+    size_t                            size,
+    const cosyvoice_model_params_t*   params,
+    ggml_backend_t                    backend,
+    uint32_t                          n_threads
+);
+```
+
+### Description
+
+Loads a model context from an in-memory GGUF buffer using flat model parameters.
+
+### Parameters
+
+- `data`: Pointer to the model GGUF data in memory.
+- `size`: Size of the model data in bytes.
+- `params`: Model parameters. `NULL` uses defaults.
+- `backend`: Optional backend handle. If non-null, ownership is transferred to the created context.
+- `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
+
+### Returns
+
+Context handle on success; `NULL` on failure.
+
+### Remarks
+
+After loading, the data buffer is no longer needed and can be freed by the caller.
+
 ## cosyvoice_load_from_file_ext
+
+> **Deprecated:** Legacy low-level loading API declared in `cosyvoice-lowlevel-legacy.h`. Use `cosyvoice_load_model_ext()`.
 
 ### Syntax
 
@@ -175,6 +249,8 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_ext(
 ```
 
 ### Description
+
+Legacy context-parameter loading API declared in `cosyvoice-lowlevel-legacy.h`.
 
 Loads model context with explicit backend and threading parameters.
 
@@ -199,6 +275,8 @@ Context handle on success; `NULL` on failure.
 
 ## cosyvoice_load_ext
 
+> **Deprecated:** Legacy low-level loading API declared in `cosyvoice-lowlevel-legacy.h`. Use `cosyvoice_load_model_from_memory()`.
+
 ### Syntax
 
 ```c
@@ -213,6 +291,8 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_ext(
 ```
 
 ### Description
+
+Legacy context-parameter loading API declared in `cosyvoice-lowlevel-legacy.h`.
 
 Loads a model context from a memory buffer with explicit backend, threading, and context parameters.
 
@@ -749,7 +829,7 @@ Runs a full LLM forward pass over the given embedding rows without sampling. Eve
 - `ctx`: Context handle.
 - `type`: Type of the embedding rows in `data` (for example F32, or the speech-token embedding table's quantized type).
 - `data`: `n_tokens` embedding rows; the row length is the speech-token embedding width.
-- `n_tokens`: Number of rows. Must not exceed the context batch size (`cosyvoice_context_params_t::n_batch`).
+- `n_tokens`: Number of rows. Must not exceed the context batch size (`cosyvoice_model_params_t::n_batch`).
 - `logits`: Optional output buffer for the teacher-forced logits in `[n_tokens][n_vocab]` row-major order.
 - `logits_capacity`: Capacity of `logits` in floats. Must be at least `n_tokens * n_vocab` when `logits` is non-`NULL`.
 - `n_vocab`: Receives the number of logits per token.
