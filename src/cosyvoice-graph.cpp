@@ -1,4 +1,4 @@
-#include "cosyvoice-model.h"
+﻿#include "cosyvoice-model.h"
 #include "ggml-fft.h"
 #include "ggml-cpu-flag.h"
 
@@ -742,11 +742,13 @@ std::array<ggml_tensor*, 2> SourceModuleHnNSF::build_cgraph(ggml_context* ctx, g
 
 ggml_tensor* Snake::build_cgraph(ggml_context* ctx, ggml_tensor* x) const
 {
+    GGML_ASSERT(inv_alpha);
+
     auto alpha = unsqueeze(ctx, this->alpha, 0);
     auto x_sin = ggml_sin(ctx, ggml_mul(ctx, x, alpha));
-    x_sin = ggml_mul(ctx, x_sin, x_sin);
+    x_sin = ggml_sqr(ctx, x_sin);
     return ggml_add(ctx, x,
-        ggml_div(ctx, x_sin, alpha));
+        ggml_mul(ctx, x_sin, inv_alpha));
 }
 
 ggml_tensor* ResBlock::build_cgraph(ggml_context* ctx, ggml_tensor* x) const

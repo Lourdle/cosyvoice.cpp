@@ -1,4 +1,4 @@
-#include "cosyvoice-model.h"
+﻿#include "cosyvoice-model.h"
 #include "cosyvoice-loader.h"
 #include "cosyvoice-kv-cache.h"
 
@@ -328,6 +328,22 @@ void Snake::OnLoad(gguf_loader& loader, const std::string& prefix)
     LOAD_TENSOR(alpha);
 
     set_tensor_eps(alpha, 1e-6f);
+
+    const auto eps = get_tensor_eps(alpha);
+    const auto* data = static_cast<const float*>(ggml_get_data(alpha));
+    const auto count = static_cast<size_t>(ggml_nelements(alpha));
+    const std::array<int64_t, GGML_MAX_DIMS> inv_ne = { 1, static_cast<int64_t>(count), 1, 1 };
+    std::vector<float> inv_alpha_data;
+    inv_alpha_data.resize(count);
+    for (size_t i = 0; i != count; ++i)
+    {
+        float a = data[i];
+        if (eps != 0.f && std::abs(a) < eps)
+            a = eps;
+        inv_alpha_data[i] = 1.0f / a;
+    }
+
+    loader.register_derived_tensor(prefix, "inv_alpha", &inv_alpha, inv_ne, std::move(inv_alpha_data));
 }
 
 void ResBlock::OnLoad(gguf_loader& loader, const std::string& prefix)
@@ -822,7 +838,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
 
     ggml_init_params params =
     {
-        .mem_size = (tensors.size() + 6 + 2 * shared->params.n_workers) * ggml_tensor_overhead(),
+        .mem_size = (tensors.size() + loader.derived_tensors.size() + 6 + 2 * shared->params.n_workers) * ggml_tensor_overhead(),
         .mem_buffer = nullptr,
         .no_alloc = true
     };
@@ -889,6 +905,8 @@ void cosyvoice_model_3::load(gguf_loader& loader)
             && tensor != &llm.speech_embedding_weight
             && !mmap_zero_copy(*tensor))
             mem_size += get_aligned_size(ggml_backend_buft_get_alloc_size(buft, *tensor), alignment);
+    for (const auto& derived : loader.derived_tensors)
+        mem_size += get_aligned_size(derived.data.size() * sizeof(float), alignment);
 
     // Split the packed weights over as many buffers as needed: some backends
     // cannot create a single allocation above a device limit (reported through
@@ -1043,6 +1061,15 @@ void cosyvoice_model_3::load(gguf_loader& loader)
 
         *tensor = new_tensor;
         ggml_set_param(*tensor);
+    }
+
+    for (const auto& derived : loader.derived_tensors)
+    {
+        auto tensor = ggml_new_tensor(shared->ctx.get(), GGML_TYPE_F32, GGML_MAX_DIMS, derived.ne.data());
+        ggml_set_name(tensor, derived.name.c_str());
+        alloc_device_tensor(tensor);
+        ggml_backend_tensor_set(tensor, derived.data.data(), 0, derived.data.size() * sizeof(float));
+        *derived.dest = tensor;
     }
 
     hift.window = ggml_new_tensor_1d(shared->ctx.get(), GGML_TYPE_F32, hift.nfft);

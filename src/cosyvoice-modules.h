@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "cosyvoice-internal.h"
 #include "cosyvoice-kv-cache.h"
@@ -303,7 +303,8 @@ struct Snake
     void OnLoad(gguf_loader& loader, const std::string& prefix);
 
     static constexpr float no_div_by_zero = 0.000000001f;
-    ggml_tensor* alpha;
+    ggml_tensor* alpha = nullptr;
+    ggml_tensor* inv_alpha = nullptr;
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x) const;
 };

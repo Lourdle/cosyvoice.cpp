@@ -1,5 +1,6 @@
-#pragma once
+﻿#pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -8,7 +9,6 @@
 #include <format>
 
 #include "cosyvoice-internal.h"
-#include "common.h"
 #include "gguf_parser.h"
 
 inline
@@ -86,6 +86,14 @@ struct gguf_metadata_loader
 
 struct gguf_loader : gguf_metadata_loader
 {
+    struct derived_tensor
+    {
+        std::string name;
+        ggml_tensor** dest;
+        std::array<int64_t, GGML_MAX_DIMS> ne;
+        std::vector<float> data;
+    };
+
     ggml_context* ggml_ctx = nullptr;
 
     gguf_loader(gguf_parser& parser, const void* data, size_t size) :
@@ -122,5 +130,16 @@ struct gguf_loader : gguf_metadata_loader
         tensors.emplace_back(combine_prefix(prefix, name), tensor);
     }
 
+    void register_derived_tensor(
+        const std::string& prefix,
+        const char* name,
+        ggml_tensor** dest,
+        const std::array<int64_t, GGML_MAX_DIMS>& ne,
+        std::vector<float> data)
+    {
+        derived_tensors.push_back({combine_prefix(prefix, name), dest, ne, std::move(data)});
+    }
+
     std::vector<std::pair<std::string, ggml_tensor**>> tensors;
+    std::vector<derived_tensor> derived_tensors;
 };
