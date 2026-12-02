@@ -308,11 +308,9 @@ ggml_tensor* TimestepEmbedding::build_cgraph(ggml_context* ctx, ggml_tensor* t) 
 
 std::array<ggml_tensor*, 5> AdaLayerNormZero::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* emb) const
 {
-    emb = ggml_silu(ctx, emb);
     emb = linear.build_cgraph(ctx, emb);
     auto [shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp] = split_tensor<6>(ctx, emb, 0);
 
-    scale_msa = ggml_scale_bias(ctx, ggml_cont(ctx, scale_msa), 1.f, 1.f);
     scale_msa = unsqueeze(ctx, scale_msa, 1);
     shift_msa = unsqueeze(ctx, shift_msa, 1);
 
@@ -417,7 +415,6 @@ ggml_tensor* DiTBlock::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tens
     x = ggml_add(ctx, x, attn_output);
 
     auto ff_norm = this->ff_norm.build_cgraph(ctx, x);
-    scale_mlp = ggml_scale_bias(ctx, ggml_cont(ctx, scale_mlp), 1.f, 1.f);
     ff_norm = ggml_mul(ctx, ff_norm, unsqueeze(ctx, scale_mlp, 1));
     ff_norm = ggml_add(ctx, ff_norm, unsqueeze(ctx, shift_mlp, 1));
 
@@ -429,11 +426,9 @@ ggml_tensor* DiTBlock::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tens
 
 ggml_tensor* AdaLayerNorm_Final::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* emb) const
 {
-    emb = ggml_silu(ctx, emb);
     emb = linear.build_cgraph(ctx, emb);
     auto [scale, shift] = split_tensor<2>(ctx, emb, 0);
 
-    scale = ggml_scale_bias(ctx, ggml_cont(ctx, scale), 1.f, 1.f);
     x = norm.build_cgraph(ctx, x);
     x = ggml_mul(ctx, x, unsqueeze(ctx, scale, 1));
     x = ggml_add(ctx, x, unsqueeze(ctx, shift, 1));
@@ -442,7 +437,7 @@ ggml_tensor* AdaLayerNorm_Final::build_cgraph(ggml_context* ctx, ggml_tensor* x,
 
 ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* mu, ggml_tensor* t, ggml_tensor* spks, ggml_tensor* cond, int64_t cut_len, ggml_tensor*& ref_position_ids, ggml_backend_op_capabilities capabilities, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_cgraph* gf) const
 {
-    t = time_embed.build_cgraph(ctx, t);
+    t = ggml_silu(ctx, time_embed.build_cgraph(ctx, t));
     x = input_embed.build_cgraph(ctx, x, cond, mu, spks, capabilities);
 
     ggml_tensor* position_ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, x->ne[1], x->ne[2]);

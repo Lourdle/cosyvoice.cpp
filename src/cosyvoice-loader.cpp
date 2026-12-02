@@ -174,6 +174,34 @@ static bool supports_mul_mat(ggml_backend_t backend, ggml_context* ctx, ggml_typ
 #define LOAD_METADATA(name) GGML_ASSERT(loader.get_metadata(prefix, #name, name))
 #define LOAD_METADATA_NOPREFIX(name) GGML_ASSERT(loader.get_metadata(#name, name))
 
+static void load_adaln_linear(gguf_loader& loader, const std::string& prefix, Linear& linear, std::span<const int64_t> plus_one_chunks)
+{
+    linear.weight = loader.get_gguf_tensor(prefix, "weight");
+    loader.register_tensor(prefix, "weight", &linear.weight);
+
+    const int64_t c = linear.weight->ne[0];
+    const int64_t n = linear.weight->ne[1];
+    GGML_ASSERT(c > 0 && n % c == 0);
+
+    std::vector<float> data(static_cast<size_t>(n), 0.f);
+    const auto bias = loader.get_gguf_tensor(prefix, "bias", true);
+    if (bias)
+    {
+        GGML_ASSERT(bias->type == GGML_TYPE_F32);
+        GGML_ASSERT(ggml_nelements(bias) == n);
+        std::memcpy(data.data(), ggml_get_data(bias), sizeof(float) * static_cast<size_t>(n));
+    }
+
+    for (const int64_t chunk : plus_one_chunks)
+    {
+        GGML_ASSERT(chunk >= 0 && (chunk + 1) * c <= n);
+        for (int64_t i = chunk * c; i != (chunk + 1) * c; ++i)
+            data[static_cast<size_t>(i)] += 1.f;
+    }
+
+    loader.register_derived_tensor(prefix, "bias", &linear.bias, { n, 1, 1, 1 }, std::move(data));
+}
+
 constexpr uint32_t GGML_TENSOR_FLAG_NEED_EPS_ADJUST = 28u << 0;
 
 static inline void set_tensor_eps(ggml_tensor* tensor, float eps)
@@ -223,7 +251,8 @@ void TimestepEmbedding::OnLoad(gguf_loader& loader, const std::string& prefix)
 
 void AdaLayerNormZero::OnLoad(gguf_loader& loader, const std::string& prefix)
 {
-    LOAD_SUBMODULE(linear);
+    constexpr std::array<int64_t, 2> plus_one_chunks = { 1, 4 };
+    load_adaln_linear(loader, combine_prefix(prefix, "linear"), linear, plus_one_chunks);
     LOAD_SUBMODULE(norm);
 }
 
@@ -251,7 +280,8 @@ void DiTBlock::OnLoad(gguf_loader& loader, const std::string& prefix)
 
 void AdaLayerNorm_Final::OnLoad(gguf_loader& loader, const std::string& prefix)
 {
-    LOAD_SUBMODULE(linear);
+    constexpr std::array<int64_t, 1> plus_one_chunks = { 0 };
+    load_adaln_linear(loader, combine_prefix(prefix, "linear"), linear, plus_one_chunks);
     LOAD_SUBMODULE(norm);
 }
 
