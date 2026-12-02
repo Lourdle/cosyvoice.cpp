@@ -391,6 +391,8 @@ static void stage_timing_print(cosyvoice_worker_context* worker, const cosyvoice
             s.llm_epilogue_ms += r.llm_epilogue_ms;
             s.flow_encode_ms += r.flow_encode_ms;
             s.dit_ms += r.dit_ms;
+            s.dit_build_ms += r.dit_build_ms;
+            s.dit_compute_ms += r.dit_compute_ms;
             s.mel_ms += r.mel_ms;
             s.hift_ms += r.hift_ms;
             s.round_ms += round_ms;
@@ -411,9 +413,11 @@ static void stage_timing_print(cosyvoice_worker_context* worker, const cosyvoice
             r.llm_decode_builds,
             r.llm_epilogue_ms);
     }
-    line += std::format("flow={:.1f}ms dit={:.1f}ms ({} steps, avg {:.1f}ms, {} graphs) mel={:.1f}ms hift={:.1f}ms ({} frames)",
+    const auto dit_other_ms = r.dit_ms - r.dit_build_ms - r.dit_compute_ms;
+    line += std::format("flow={:.1f}ms dit={:.1f}ms ({} steps, avg {:.1f}ms, {} graphs, build={:.1f}ms, compute={:.1f}ms, other={:.1f}ms) mel={:.1f}ms hift={:.1f}ms ({} frames)",
         r.flow_encode_ms,
         r.dit_ms, r.dit_steps, r.dit_steps != 0 ? r.dit_ms / r.dit_steps : 0.0, r.dit_builds,
+        r.dit_build_ms, r.dit_compute_ms, dit_other_ms,
         r.mel_ms,
         r.hift_ms, r.hift_frames);
     if (r.active)
@@ -431,9 +435,9 @@ static void stage_timing_print(cosyvoice_worker_context* worker, const cosyvoice
 
     if (streaming && finalize)
         stage_timing_log(std::format(
-            "stage timing: stream: chunks={} total={:.1f}ms (first chunk {:.1f}ms) prefill={:.1f}ms decode={:.1f}ms flow={:.1f}ms dit={:.1f}ms mel={:.1f}ms hift={:.1f}ms\n",
+            "stage timing: stream: chunks={} total={:.1f}ms (first chunk {:.1f}ms) prefill={:.1f}ms decode={:.1f}ms flow={:.1f}ms dit={:.1f}ms (build={:.1f}ms, compute={:.1f}ms) mel={:.1f}ms hift={:.1f}ms\n",
             worker->stage_chunk_index + 1, s.round_ms, s.first_ms,
-            s.llm_prefill_ms, s.llm_decode_ms, s.flow_encode_ms, s.dit_ms, s.mel_ms, s.hift_ms).c_str());
+            s.llm_prefill_ms, s.llm_decode_ms, s.flow_encode_ms, s.dit_ms, s.dit_build_ms, s.dit_compute_ms, s.mel_ms, s.hift_ms).c_str());
 
     worker->stage_round.active = false;
     ++worker->stage_chunk_index;
@@ -570,6 +574,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     }
     if (config[0].cache_kv)
         kv_cache->bind_slot(config[0].phys_slot);
+    const stage_mark dit_build_mark;
     auto feat = flow.decoder.build_cgraph_one_step(ctx0.get(), ditctx, 1, op_caps, config[0].cut_len, t_leaf, position_ids, gf, config[0].cache_kv ? kv_cache : nullptr, config[0].mask ? &attn_mask : nullptr);
     ggml_build_forward_expand(gf, feat);
     set_graph_backends(gf, sched.get(), backend.get(), cpu_backend.get(), op_caps);
@@ -581,6 +586,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
         return false;
     }
     ++worker->stage_round.dit_builds;
+    worker->stage_round.dit_build_ms += dit_build_mark.elapsed_ms();
 
     auto stage_build_after = [&](int step)
     {
@@ -654,7 +660,9 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
 
     if (!load_kv(0)) return false;
 
+    const stage_mark dit_compute_mark;
     worker->status = ggml_backend_sched_graph_compute(sched.get(), gf);
+    worker->stage_round.dit_compute_ms += dit_compute_mark.elapsed_ms();
     shared->noise_callback(COSYVOICE_NOISE_CALLBACK_STAGE_AFTER_FLOW, noise_req, noise_buffer, shared->noise_callback_ctx);
     if (params.inference_buffer_policy != COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED)
         llm_set_kv_cache_len(0);
@@ -746,6 +754,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
                     ggml_backend_sched_reset(sched.get());
             }
 
+            const stage_mark step_build_mark;
             gf = new_cgraph(ctx0.get());
             feat = flow.decoder.build_cgraph_one_step(ctx0.get(), ditctx, step + 1, op_caps, config[step].cut_len, t_leaf, position_ids, gf, config[step].cache_kv ? kv_cache : nullptr, config[step].mask ? &attn_mask : nullptr);
             ggml_build_forward_expand(gf, feat);
@@ -757,6 +766,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
                 return false;
             }
             ++worker->stage_round.dit_builds;
+            worker->stage_round.dit_build_ms += step_build_mark.elapsed_ms();
             stage_build_after(step);
         }
         else
@@ -771,7 +781,9 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
             if (!load_kv(step)) return false;
         }
 
+        const stage_mark step_compute_mark;
         worker->status = ggml_backend_sched_graph_compute(sched.get(), gf);
+        worker->stage_round.dit_compute_ms += step_compute_mark.elapsed_ms();
         if (worker->status != GGML_STATUS_SUCCESS)
             return false;
 

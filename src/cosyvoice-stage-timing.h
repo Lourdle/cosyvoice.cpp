@@ -12,6 +12,8 @@ struct stage_timing_round
     double llm_epilogue_ms = 0;
     double flow_encode_ms = 0;
     double dit_ms = 0;
+    double dit_build_ms = 0;
+    double dit_compute_ms = 0;
     double mel_ms = 0;
     double hift_ms = 0;
     uint32_t llm_prefill_builds = 0;
