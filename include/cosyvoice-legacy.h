@@ -213,7 +213,7 @@ COSYVOICE_API void cosyvoice_get_context_params(
 
 /**
  * @brief Initialize the default backend runtime.
- * @note Legacy alias for `cosyvoice_init_runtime()` with default runtime parameters and `skip_backend_libraries = true`. It does not load backend shared libraries.
+ * @note Legacy alias for `cosyvoice_init_runtime()` with default runtime parameters and `backend_path = COSYVOICE_BACKEND_PATH_SKIP`. It does not load backend shared libraries.
  * @note Call this before creating contexts when the selected backend requires explicit initialization.
  */
 COSYVOICE_API void cosyvoice_init_backend();

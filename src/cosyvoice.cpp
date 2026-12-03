@@ -103,10 +103,8 @@ struct cosyvoice_context_3 : cosyvoice_internal_context, cosyvoice_tokenizer, co
 namespace
 {
     constexpr std::size_t kLegacyRuntimeParamsSizeV1 = offsetof(cosyvoice_runtime_params_t, backend_path);
-    constexpr std::size_t kLegacyRuntimeParamsSizeV2 = offsetof(cosyvoice_runtime_params_t, skip_backend_libraries);
     constexpr std::size_t kRuntimeParamsSizes[] = {
         kLegacyRuntimeParamsSizeV1,
-        kLegacyRuntimeParamsSizeV2,
         sizeof(cosyvoice_runtime_params_t)
     };
 
@@ -194,20 +192,17 @@ bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t par
     }
 
     const char* backend_path = nullptr;
-    bool skip_backend_libraries = false;
     uint64_t requested_bytes = 0;
     if (params)
     {
         requested_bytes = params->memory_pool_bytes;
         if (params_size >= offsetof(cosyvoice_runtime_params_t, backend_path) + sizeof(params->backend_path))
             backend_path = params->backend_path;
-        if (params_size >= offsetof(cosyvoice_runtime_params_t, skip_backend_libraries) + sizeof(params->skip_backend_libraries))
-            skip_backend_libraries = params->skip_backend_libraries;
     }
 
     g_runtime_initialized = true;
 
-    if (!skip_backend_libraries)
+    if (backend_path != COSYVOICE_BACKEND_PATH_SKIP)
         ggml_backend_load_all_from_path(backend_path);
     ggml_time_init();
 

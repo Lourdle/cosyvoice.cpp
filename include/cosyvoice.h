@@ -305,6 +305,16 @@ COSYVOICE_API uint32_t cosyvoice_generate_random_seed();
 // ----------------------------------------------------------------------------
 
 /**
+ * @brief Sentinel value for `cosyvoice_runtime_params_t::backend_path`.
+ *
+ * Assigning it to `backend_path` skips the backend shared-library scan entirely:
+ * `ggml_backend_load_all_from_path()` is not called and only backends already linked
+ * into the process are available. The value is compared, never dereferenced; passing
+ * NULL instead loads from the default search path.
+ */
+#define COSYVOICE_BACKEND_PATH_SKIP ((const char*)(UINTPTR_MAX))
+
+/**
  * @brief Process-wide runtime options.
  *
  * Future versions append new fields at the end of this struct instead of introducing
@@ -315,8 +325,7 @@ COSYVOICE_API uint32_t cosyvoice_generate_random_seed();
 typedef struct cosyvoice_runtime_params
 {
     uint64_t memory_pool_bytes; ///< Size in bytes of the preallocated memory pool. 0 reads `COSYVOICE_MEMORY_POOL_BYTES`; when that variable is unset or invalid, the pool is disabled.
-    const char* backend_path;   ///< Directory used to load backend resources. NULL uses the default search path. Only used during `cosyvoice_init_runtime()`.
-    bool skip_backend_libraries; ///< If true, do not call `ggml_backend_load_all_from_path()`; only backends already linked into the process are available.
+    const char* backend_path;   ///< Directory used to load backend resources. NULL uses the default search path; `COSYVOICE_BACKEND_PATH_SKIP` skips loading. Only used during `cosyvoice_init_runtime()`.
 } cosyvoice_runtime_params_t;
 
 /**
@@ -327,7 +336,7 @@ typedef struct cosyvoice_runtime_params
  * @note Call before loading models or tokenizers. The runtime can be initialized only once per process.
  * @note `COSYVOICE_MEMORY_POOL_BYTES` is applied when the library is loaded and takes precedence over `memory_pool_bytes`; an explicit call still initializes backend resources.
  * @note `backend_path` is only read during this call; the caller may free the string afterwards.
- * @note When `skip_backend_libraries` is false, backend shared libraries are loaded from `backend_path` (or the default search path when `backend_path` is null). Set it to true to use only statically linked backends.
+ * @note When `backend_path` is NULL, backend shared libraries are loaded from the default search path; when it is a directory, they are loaded from that directory. Set it to `COSYVOICE_BACKEND_PATH_SKIP` to skip loading and use only backends already linked into the process.
  * @note An unrecognized `params_size` is a caller error: it is rejected with a warning without consuming the one-time initialization.
  */
 COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t params_size);

@@ -24,8 +24,8 @@ void cosyvoice_init_default_context_params(cosyvoice_context_params_t* params)
 
 void cosyvoice_init_backend()
 {
-    cosyvoice_runtime_params_t params{};
-    params.skip_backend_libraries = true;
+    cosyvoice_runtime_params_t params
+    { .backend_path = COSYVOICE_BACKEND_PATH_SKIP };
     cosyvoice_init_runtime(&params, sizeof(params));
 }
 
@@ -33,7 +33,6 @@ void cosyvoice_init_backend_from_path(const char* dir_path)
 {
     cosyvoice_runtime_params_t params{};
     params.backend_path = dir_path;
-    params.skip_backend_libraries = false;
     cosyvoice_init_runtime(&params, sizeof(params));
 }
 
