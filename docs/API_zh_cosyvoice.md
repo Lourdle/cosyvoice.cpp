@@ -425,11 +425,12 @@ typedef struct cosyvoice_context_params
 ### 语法
 
 ```c
+#define COSYVOICE_BACKEND_PATH_SKIP ((const char*)(UINTPTR_MAX))
+
 typedef struct cosyvoice_runtime_params
 {
     uint64_t memory_pool_bytes;
     const char* backend_path;
-    bool skip_backend_libraries;
 } cosyvoice_runtime_params_t;
 ```
 
@@ -440,14 +441,15 @@ typedef struct cosyvoice_runtime_params
 ### 字段
 
 - `memory_pool_bytes`：预分配的内部内存池大小（字节）。`0` 表示读取 `COSYVOICE_MEMORY_POOL_BYTES`；该变量未设置或无效时禁用池。
-- `backend_path`：加载后端资源所用目录。`NULL` 使用默认搜索路径。仅在 `cosyvoice_init_runtime()` 调用期间使用；调用方随后可释放字符串。
-- `skip_backend_libraries`：为 true 时跳过 `ggml_backend_load_all_from_path()`，只使用已链接进进程的后端。默认 false。
+- `backend_path`：加载后端资源所用目录。`NULL` 使用默认搜索路径并加载后端共享库。`COSYVOICE_BACKEND_PATH_SKIP` 跳过 `ggml_backend_load_all_from_path()`，只使用已链接进进程的后端。仅在 `cosyvoice_init_runtime()` 调用期间使用；调用方随后可释放字符串。
 
 ### 备注
 
 该池服务于库内部的 C++ 容器（分词器、文本分块、prompt/TTS 状态）。不超过 32 KiB 的请求由池服务；更大或要求超对齐的请求直接使用系统分配器。该值不是硬性内存上限：预分配的 arena 用尽后，池会继续从系统堆分配。
 
 后续版本会直接在此结构体末尾追加新字段，而不是引入 v2/v3 版本化变体。调用方始终把自己头文件里的 `sizeof` 传给 `cosyvoice_init_runtime()`；该大小即调用方编译时所用的结构体版本，更新版本引入的字段按默认值处理。库接受所有已发布版本的结构体大小；其它大小会被当作调用方错误拒绝。
+
+跳过加载后端通过 `backend_path` 表达，而不是新增 bool 字段；调用方无需仅为跳过后端库加载而引入新的结构体版本。`COSYVOICE_BACKEND_PATH_SKIP` 是一个无效指针值，只用于比较，不会被解引用，也不会传给 GGML。
 
 ## cosyvoice_init_runtime
 
@@ -463,7 +465,7 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
 
 ### 参数
 
-- `params`：运行时选项。为 `NULL` 时，池使用 `COSYVOICE_MEMORY_POOL_BYTES`，后端使用默认路径，`params_size` 被忽略。
+- `params`：运行时选项。为 `NULL` 时，池使用 `COSYVOICE_MEMORY_POOL_BYTES`，`backend_path` 按 `NULL` 处理，`params_size` 被忽略。把 `backend_path` 设为 `COSYVOICE_BACKEND_PATH_SKIP` 可跳过后端共享库加载。
 - `params_size`：`params` 所指结构体的大小（字节）。传 `sizeof(cosyvoice_runtime_params_t)`。必须与某个已发布版本的结构体大小一致；其它值会带警告拒绝。
 
 ### 返回值
@@ -478,6 +480,16 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
 
 `params_size` 无法识别属于调用方错误：会带警告拒绝，但**不消耗**一次性初始化机会，修正后可以重试。
 
+### 示例
+
+```c
+cosyvoice_runtime_params_t params = {0};
+params.backend_path = COSYVOICE_BACKEND_PATH_SKIP;
+if (!cosyvoice_init_runtime(&params, sizeof(params))) {
+    /* 处理初始化失败 */
+}
+```
+
 ## cosyvoice_init_backend
 
 > **已弃用：** `cosyvoice-legacy.h` 中的 legacy 别名。请使用 `cosyvoice_init_runtime()`。
@@ -490,7 +502,7 @@ COSYVOICE_API void cosyvoice_init_backend();
 
 ### 说明
 
-使用默认运行时参数和 `skip_backend_libraries = true` 调用 `cosyvoice_init_runtime()` 的 legacy 别名。
+使用默认运行时参数和 `backend_path = COSYVOICE_BACKEND_PATH_SKIP` 调用 `cosyvoice_init_runtime()` 的 legacy 别名。
 
 ### 备注
 
@@ -508,7 +520,7 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 
 ### 说明
 
-将 `dir_path` 作为 `backend_path`，并以 `skip_backend_libraries = false` 调用 `cosyvoice_init_runtime()` 的 legacy 别名。
+将 `dir_path` 作为 `backend_path` 调用 `cosyvoice_init_runtime()` 的 legacy 别名。
 
 ### 参数
 

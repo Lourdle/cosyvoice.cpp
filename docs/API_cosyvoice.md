@@ -430,11 +430,12 @@ Groups context creation options that affect backend behavior, memory planning, a
 ### Syntax
 
 ```c
+#define COSYVOICE_BACKEND_PATH_SKIP ((const char*)(UINTPTR_MAX))
+
 typedef struct cosyvoice_runtime_params
 {
     uint64_t memory_pool_bytes;
     const char* backend_path;
-    bool skip_backend_libraries;
 } cosyvoice_runtime_params_t;
 ```
 
@@ -445,14 +446,15 @@ Process-wide runtime options passed to `cosyvoice_init_runtime()`. The call also
 ### Fields
 
 - `memory_pool_bytes`: Size in bytes of the preallocated internal memory pool. `0` reads `COSYVOICE_MEMORY_POOL_BYTES`; when that variable is unset or invalid, the pool is disabled.
-- `backend_path`: Directory used to load backend resources. `NULL` uses the default search path. Only used during `cosyvoice_init_runtime()`; the caller may free the string afterwards.
-- `skip_backend_libraries`: When true, skips `ggml_backend_load_all_from_path()` and uses only backends already linked into the process. Default: false.
+- `backend_path`: Directory used to load backend resources. `NULL` uses the default search path and loads backend shared libraries. `COSYVOICE_BACKEND_PATH_SKIP` skips `ggml_backend_load_all_from_path()` and uses only backends already linked into the process. Only used during `cosyvoice_init_runtime()`; the caller may free the string afterwards.
 
 ### Remarks
 
 The pool serves the library's internal C++ containers (tokenizer, text chunking, prompt/TTS state). Requests up to 32 KiB are pooled; larger or over-aligned requests use the system allocator directly. The value is not a hard memory cap: when the preallocated arena is exhausted the pool continues from the system heap.
 
 Future versions append new fields at the end of this struct instead of introducing versioned variants. Callers always pass `sizeof` their own struct to `cosyvoice_init_runtime()`; the size identifies the struct version the caller was built against, and fields introduced by newer versions fall back to their defaults. The library accepts the sizes of all released versions of this struct; any other size is rejected as a caller error.
+
+The skip-loading case is encoded through `backend_path` rather than a separate boolean field, so callers do not need a new struct version just to bypass backend library loading. `COSYVOICE_BACKEND_PATH_SKIP` is an invalid pointer value that is compared, never dereferenced, and never passed to GGML.
 
 ## cosyvoice_init_runtime
 
@@ -468,7 +470,7 @@ Initializes process-wide runtime options and backend resources.
 
 ### Parameters
 
-- `params`: Runtime options. When `NULL`, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool, the default backend path is used, and `params_size` is ignored.
+- `params`: Runtime options. When `NULL`, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool, `backend_path` behaves as `NULL`, and `params_size` is ignored. Setting `backend_path` to `COSYVOICE_BACKEND_PATH_SKIP` skips backend shared-library loading.
 - `params_size`: Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_runtime_params_t)`. Must match the size of a released struct version; any other value is rejected with a warning.
 
 ### Return value
@@ -483,6 +485,16 @@ Call before loading models or tokenizers. The runtime can be initialized only on
 
 An unrecognized `params_size` is a caller error: it is rejected with a warning without consuming the one-time initialization, so the call can be fixed and retried.
 
+### Example
+
+```c
+cosyvoice_runtime_params_t params = {0};
+params.backend_path = COSYVOICE_BACKEND_PATH_SKIP;
+if (!cosyvoice_init_runtime(&params, sizeof(params))) {
+    /* handle initialization failure */
+}
+```
+
 ## cosyvoice_init_backend
 
 > **Deprecated:** Legacy alias declared in `cosyvoice-legacy.h`. Use `cosyvoice_init_runtime()`.
@@ -495,7 +507,7 @@ COSYVOICE_API void cosyvoice_init_backend();
 
 ### Description
 
-Legacy alias for `cosyvoice_init_runtime()` with default runtime parameters and `skip_backend_libraries = true`.
+Legacy alias for `cosyvoice_init_runtime()` with default runtime parameters and `backend_path = COSYVOICE_BACKEND_PATH_SKIP`.
 
 ### Remarks
 
@@ -513,7 +525,7 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 
 ### Description
 
-Legacy alias for `cosyvoice_init_runtime()` using `dir_path` as `backend_path` and `skip_backend_libraries = false`.
+Legacy alias for `cosyvoice_init_runtime()` using `dir_path` as `backend_path`.
 
 ### Parameters
 
