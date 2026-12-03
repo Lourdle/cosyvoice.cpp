@@ -175,6 +175,17 @@ static void normalize_fullwidth_digits(icu::UnicodeString& text)
         i += U16_LENGTH(c);
     }
 }
+
+static bool has_ascii_digit(const icu::UnicodeString& text)
+{
+    for (int32_t i = 0; i < text.length(); ++i)
+    {
+        const UChar c = text.charAt(i);
+        if (c >= u'0' && c <= u'9')
+            return true;
+    }
+    return false;
+}
 #endif
 
 static bool strip(const char*& orig_text, uint32_t& text_len)
@@ -240,13 +251,20 @@ bool cosyvoice_frontend_util_text_normalize(string& text, const char* orig_text,
     // Keep fullwidth punctuation unchanged while still normalizing fullwidth digits.
     normalize_fullwidth_digits(norm);
 
-    icu::Locale loc = is_valid_locale(locale) ? icu::Locale(locale) : detect_locale(norm);
-
     auto finalize = [&]() {
         text.clear();
         norm.toUTF8String(text);
         return true;
     };
+
+    // Text without digits cannot trigger any of the number/unit/ordinal
+    // rewrites below. Skip locale detection and formatter construction, which
+    // dominate the cost of the first call.
+    if (!has_ascii_digit(norm))
+        return finalize();
+
+    icu::Locale loc = is_valid_locale(locale) ? icu::Locale(locale) : detect_locale(norm);
+
     auto& formatters = get_formatters(loc);
     if (!formatters.usable()) return finalize();
 
