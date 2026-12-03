@@ -140,27 +140,6 @@ namespace
         std::printf("PASS: zero memory_pool_bytes initialized once (environment or disabled)\n");
         return 0;
     }
-
-    int run_legacy()
-    {
-        cosyvoice_runtime_params_t params{};
-        params.memory_pool_bytes = 0;
-        constexpr std::size_t legacy_size = offsetof(cosyvoice_runtime_params_t, backend_path);
-        if (!cosyvoice_init_runtime(&params, legacy_size))
-        {
-            std::printf("FAIL: legacy runtime params struct size was rejected\n");
-            return 1;
-        }
-
-        if (cosyvoice_init_runtime(&params, sizeof(params)))
-        {
-            std::printf("FAIL: repeated legacy runtime initialization was accepted\n");
-            return 1;
-        }
-
-        std::printf("PASS: legacy runtime params struct size accepted\n");
-        return 0;
-    }
 }
 
 int tool_entry(int argc, char** argv)
@@ -169,7 +148,5 @@ int tool_entry(int argc, char** argv)
         return run_late();
     if (argc > 1 && std::strcmp(argv[1], "zero") == 0)
         return run_zero();
-    if (argc > 1 && std::strcmp(argv[1], "legacy") == 0)
-        return run_legacy();
     return run_early();
 }

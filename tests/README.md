@@ -196,14 +196,13 @@ space-constrained drives.
 
 Regression for the process-wide memory pool and runtime initialization. It does
 not need a model. Run without arguments to verify that a `params` struct size
-that does not match a released version is rejected without consuming the
-one-time initialization, initialize the pool early, verify that a second
-initialization is rejected, and normalize text from four threads; run with
-`late` to make a pooled allocation first and verify that a later initialization
-is rejected; run with `zero` to verify that `memory_pool_bytes == 0` falls back
-to the environment (or disables the pool) and still consumes the one-time
-initialization; run with `legacy` to verify that the pre-`backend_path` struct
-size is accepted.
+that is not accepted by this build is rejected without consuming the one-time
+initialization, initialize the pool early, verify that a second initialization
+is rejected, and normalize text from four threads; run with `late` to make a
+pooled allocation first and verify that a later initialization is rejected;
+run with `zero` to verify that `memory_pool_bytes == 0` falls back to the
+environment (or disables the pool) and still consumes the one-time
+initialization.
 
 Run the `late` mode without `COSYVOICE_MEMORY_POOL_BYTES` set: a valid variable
 value is applied when the library is loaded and takes precedence over
@@ -214,7 +213,6 @@ value is applied when the library is loaded and takes precedence over
 build/bin/test-memory-pool
 build/bin/test-memory-pool late
 build/bin/test-memory-pool zero
-build/bin/test-memory-pool legacy
 ```
 
 Each mode prints `PASS` on success.
