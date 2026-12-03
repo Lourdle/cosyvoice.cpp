@@ -1,5 +1,5 @@
 ﻿#include "cosyvoice-model.h"
-#include "ggml-fft.h"
+#include "stft.h"
 #include "ggml-cpu-flag.h"
 
 #include <cstring>
@@ -795,7 +795,7 @@ std::array<ggml_tensor*, 2> CausalHiFTGenerator::build_cgraph(ggml_context* ctx,
             speech_feat = ggml_view_2d(ctx, speech_feat, speech_feat->ne[0] - f0_predictor.condnet_0.causal_padding(), speech_feat->ne[1], speech_feat->nb[1], 0);
         x = conv_pre.build_cgraph(ctx, speech_feat, finalize);
 
-        auto s_stft = ggml_stft(ctx, s, window, hop_len, true, fctx.get());
+        auto s_stft = ggml_stft(ctx, s, window, hop_len, true, sctx.get());
         s_stft = ggml_cont(ctx, s_stft);
         s_stft = ggml_reshape_2d(ctx, s_stft, s_stft->ne[0], s_stft->ne[1] * 2);
         if (!finalize)

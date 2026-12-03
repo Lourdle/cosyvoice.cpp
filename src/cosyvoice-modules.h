@@ -2,7 +2,7 @@
 
 #include "cosyvoice-internal.h"
 #include "cosyvoice-kv-cache.h"
-#include "ggml-fft.h"
+#include "stft.h"
 
 #include <array>
 #include <memory>
@@ -362,7 +362,7 @@ struct CausalHiFTGenerator
     int nfft;
     int hop_len;
     ggml_tensor* window;
-    fft_context_ptr fctx;
+    stft_context_ptr sctx;
     istft_context_ptr ictx;
 };
 

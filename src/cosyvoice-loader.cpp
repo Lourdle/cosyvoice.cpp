@@ -929,6 +929,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     size_t mem_size = get_aligned_size(sizeof(float) * half_dim, alignment)
         + get_aligned_size(sizeof(float) * (hift.nfft / 2 + 1), alignment)
         + get_aligned_size(sizeof(float) * (hift.nfft / 2 + 1) * hift.nfft, alignment) * 2
+        + get_aligned_size(sizeof(float) * (hift.nfft / 2 + 1) * hift.nfft, alignment) * 2
         + get_aligned_size(sizeof(int) * shared->params.n_batch, alignment) * shared->params.n_workers;
     for (const auto& [name, tensor] : tensors)
         if (tensor != &llm.embed_tokens_weight
@@ -1109,7 +1110,14 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     for (int i = 0; i != hift.nfft; ++i)
         reinterpret_cast<float*>(hift.window->data)[i] = (1.0f - std::cos(2.0f * 3.14159265358979323846f * i / hift.nfft)) / 2.f;
 
-    hift.fctx = create_fft_context(hift.nfft);
+    hift.sctx = create_stft_context(hift.nfft, shared->ctx.get(),
+        [&](ggml_tensor* tensor, void* data, size_t size)
+        {
+            alloc_device_tensor(tensor);
+            set_tensor(tensor, data, size);
+            ggml_set_param(tensor);
+            ggml_backend_synchronize(backend);
+        });
     hift.ictx = create_istft_context(hift.nfft, shared->ctx.get(),
         [&](ggml_tensor* tensor, void* data, size_t size)
         {

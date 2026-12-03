@@ -1,12 +1,17 @@
-#pragma once
-#include "fft.h"
+﻿#pragma once
 
 #include <ggml.h>
 
 #include <functional>
+#include <memory>
 
-ggml_tensor* ggml_fft(ggml_context* ctx, ggml_tensor* a, fft_context* fctx);
-ggml_tensor* ggml_stft(ggml_context* ctx, ggml_tensor* a, ggml_tensor* b, int hop_len, bool center, fft_context* fctx);
+struct stft_context;
+void delete_stft_context(stft_context* ctx);
+struct stft_context_deleter { void operator()(stft_context* ctx) const { delete_stft_context(ctx); } };
+using stft_context_ptr = std::unique_ptr<stft_context, stft_context_deleter>;
+stft_context_ptr create_stft_context(int nfft, ggml_context* ctx, std::function<void(ggml_tensor*, void*, size_t)> set_data);
+
+ggml_tensor* ggml_stft(ggml_context* ctx, ggml_tensor* a, ggml_tensor* b, int hop_len, bool center, stft_context* sctx);
 
 struct istft_context;
 void delete_istft_context(istft_context* ctx);
