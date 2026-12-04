@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <format>
 #include <string_view>
 #include <vector>
 
@@ -24,7 +23,7 @@ struct text_stage_report
     {
         if (!stage_timing_enabled())
             return;
-        stage_timing_log(std::format(
+        stage_timing_log(format_pooled(
             "stage timing: text: preprocess={:.1f}ms tokenize={:.1f}ms ({} calls)\n",
             preprocess_ms, tokenize_ms, tokenize_calls).c_str());
     }

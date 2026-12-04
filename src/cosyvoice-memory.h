@@ -1,6 +1,8 @@
 ﻿#pragma once
 
+#include <format>
 #include <forward_list>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <new>
@@ -72,6 +74,20 @@ namespace cosyvoice
 
     template <class T, class Container = vector<T>, class Compare = std::less<typename Container::value_type>>
     using priority_queue = std::priority_queue<T, Container, Compare>;
+
+    template <class... Args>
+    [[nodiscard]] string format_pooled(std::format_string<Args...> fmt, Args&&... args)
+    {
+        string result;
+        std::format_to(std::back_inserter(result), fmt, std::forward<Args>(args)...);
+        return result;
+    }
+
+    template <class... Args>
+    void append_format(string& result, std::format_string<Args...> fmt, Args&&... args)
+    {
+        std::format_to(std::back_inserter(result), fmt, std::forward<Args>(args)...);
+    }
 }
 
 using cosyvoice::string;
@@ -82,6 +98,8 @@ using cosyvoice::unordered_map;
 using cosyvoice::forward_list;
 using cosyvoice::unordered_set;
 using cosyvoice::priority_queue;
+using cosyvoice::format_pooled;
+using cosyvoice::append_format;
 
 static_assert(sizeof(string) == sizeof(std::string), "pooled string must not add per-object overhead");
 static_assert(sizeof(wstring) == sizeof(std::wstring), "pooled wstring must not add per-object overhead");

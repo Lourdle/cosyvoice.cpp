@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <format>
 #include <fstream>
 #include <span>
 #include <vector>
@@ -236,9 +235,9 @@ bool cosyvoice_model_3::reserve_token2wav_sched(uint32_t frames)
         ? ggml_backend_buffer_get_size(cv3_worker->token2wav_buffer.get())
         : 0;
     const auto cpu_text = cpu_backend != backend
-        ? std::format(" (cpu {:.1f} -> {:.1f} MiB)", before_cpu / 1048576.0, after_cpu / 1048576.0)
-        : std::string();
-    cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, std::format(
+        ? format_pooled(" (cpu {:.1f} -> {:.1f} MiB)", before_cpu / 1048576.0, after_cpu / 1048576.0)
+        : string();
+    cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, format_pooled(
         "sched reserve: {} mel frames, buffers {:.1f} -> {:.1f} MiB{}, token2wav {:.1f} -> {:.1f} MiB, {:.1f} ms{}.\n",
         reserved_frames,
         before / 1048576.0, after / 1048576.0, cpu_text,
@@ -367,7 +366,7 @@ struct dit_sched_config
 static void stage_timing_token2wav_realloc(cosyvoice_worker_context* worker, const char* reason, size_t before, size_t after)
 {
     ++worker->stage_round.token2wav_reallocs;
-    stage_timing_log(std::format(
+    stage_timing_log(format_pooled(
         "stage timing: token2wav re-allocated ({}): {:.1f} -> {:.1f} MiB\n",
         reason, before / 1048576.0, after / 1048576.0).c_str());
 }
@@ -402,11 +401,11 @@ static void stage_timing_print(cosyvoice_worker_context* worker, const cosyvoice
     }
 
     auto line = streaming
-        ? std::format("stage timing: chunk {}: ", worker->stage_chunk_index)
-        : std::string("stage timing: ");
+        ? format_pooled("stage timing: chunk {}: ", worker->stage_chunk_index)
+        : string("stage timing: ");
     if (r.active)
     {
-        line += std::format("prefill={:.1f}ms ({} graphs) decode={:.1f}ms ({} tokens, avg {:.1f}ms, {} graphs) epilogue={:.1f}ms ",
+        append_format(line, "prefill={:.1f}ms ({} graphs) decode={:.1f}ms ({} tokens, avg {:.1f}ms, {} graphs) epilogue={:.1f}ms ",
             r.llm_prefill_ms, r.llm_prefill_builds,
             r.llm_decode_ms, r.llm_decode_calls,
             r.llm_decode_calls != 0 ? r.llm_decode_ms / r.llm_decode_calls : 0.0,
@@ -414,27 +413,27 @@ static void stage_timing_print(cosyvoice_worker_context* worker, const cosyvoice
             r.llm_epilogue_ms);
     }
     const auto dit_other_ms = r.dit_ms - r.dit_build_ms - r.dit_compute_ms;
-    line += std::format("flow={:.1f}ms dit={:.1f}ms ({} steps, avg {:.1f}ms, {} graphs, build={:.1f}ms, compute={:.1f}ms, other={:.1f}ms) mel={:.1f}ms hift={:.1f}ms ({} frames)",
+    append_format(line, "flow={:.1f}ms dit={:.1f}ms ({} steps, avg {:.1f}ms, {} graphs, build={:.1f}ms, compute={:.1f}ms, other={:.1f}ms) mel={:.1f}ms hift={:.1f}ms ({} frames)",
         r.flow_encode_ms,
         r.dit_ms, r.dit_steps, r.dit_steps != 0 ? r.dit_ms / r.dit_steps : 0.0, r.dit_builds,
         r.dit_build_ms, r.dit_compute_ms, dit_other_ms,
         r.mel_ms,
         r.hift_ms, r.hift_frames);
     if (r.active)
-        line += std::format(" round={:.1f}ms buffers={:.1f}MiB t2w={:.1f}MiB", round_ms,
+        append_format(line, " round={:.1f}ms buffers={:.1f}MiB t2w={:.1f}MiB", round_ms,
             ggml_backend_sched_get_buffer_size(worker->sched.get(), worker->backend.get()) / 1048576.0,
             cv3_worker->token2wav_buffer.get()
                 ? ggml_backend_buffer_get_size(cv3_worker->token2wav_buffer.get()) / 1048576.0
                 : 0.0);
     if (r.sched_rereserves != 0)
-        line += std::format(" sched_reallocs={}", r.sched_rereserves);
+        append_format(line, " sched_reallocs={}", r.sched_rereserves);
     if (r.token2wav_reallocs != 0)
-        line += std::format(" t2w_reallocs={}", r.token2wav_reallocs);
+        append_format(line, " t2w_reallocs={}", r.token2wav_reallocs);
     line += '\n';
     stage_timing_log(line.c_str());
 
     if (streaming && finalize)
-        stage_timing_log(std::format(
+        stage_timing_log(format_pooled(
             "stage timing: stream: chunks={} total={:.1f}ms (first chunk {:.1f}ms) prefill={:.1f}ms decode={:.1f}ms flow={:.1f}ms dit={:.1f}ms (build={:.1f}ms, compute={:.1f}ms) mel={:.1f}ms hift={:.1f}ms\n",
             worker->stage_chunk_index + 1, s.round_ms, s.first_ms,
             s.llm_prefill_ms, s.llm_decode_ms, s.flow_encode_ms, s.dit_ms, s.dit_build_ms, s.dit_compute_ms, s.mel_ms, s.hift_ms).c_str());
@@ -916,7 +915,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     static const bool log_phase = std::getenv("COSYVOICE_HIFT_PHASE_LOG") != nullptr;
     if (log_phase && streaming)
     {
-        const auto buf = std::format(
+        const auto buf = format_pooled(
             "hift: prompt_frames={} input_frames={} new_frames={} cache_frames={} emitted_frames={} emitted_total={}\n",
             prompt->prompt_speech_feat.shape[0],
             speech_feat->ne[0], mel_new_frames, cache_length,

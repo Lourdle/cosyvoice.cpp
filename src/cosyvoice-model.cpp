@@ -1,9 +1,7 @@
 ﻿#include "cosyvoice-internal.h"
 #include "cosyvoice-model.h"
-#include "common.h"
 
 #include <cstring>
-#include <format>
 #include <span>
 #include <mutex>
 
@@ -231,7 +229,7 @@ static void stage_timing_sched_realloc(ggml_backend_sched_t sched, ggml_cgraph*,
 {
     auto worker = static_cast<cosyvoice_worker_context*>(user_data);
     ++worker->stage_round.sched_rereserves;
-    stage_timing_log(std::format(
+    stage_timing_log(format_pooled(
         "stage timing: sched re-reserved (backend_ids_changed={}, graph_size_changed={}, buffers={:.1f} MiB)\n",
         backend_ids_changed, graph_size_changed,
         ggml_backend_sched_get_buffer_size(sched, worker->backend.get()) / 1048576.0).c_str());

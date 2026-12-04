@@ -82,7 +82,7 @@ bool backend_looks_uma(ggml_backend_t backend, ggml_backend_buffer* buffer)
     const auto buffer_size = ggml_backend_buffer_get_size(buffer);
     if (buffer_size < kUmaProbeBytes)
     {
-        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, std::format(
+        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, format_pooled(
             "UMA probe: skipped (buffer of {} bytes is smaller than the {} byte probe)\n",
             buffer_size, kUmaProbeBytes).c_str());
         return false;
@@ -125,7 +125,7 @@ bool backend_looks_uma(ggml_backend_t backend, ggml_backend_buffer* buffer)
     const auto uma = backend_fit.bandwidth_bytes_per_us >= memcpy_fit.bandwidth_bytes_per_us * 0.7;
     cosyvoice_call_ggml_log_callback(
         GGML_LOG_LEVEL_INFO,
-        std::format(
+        format_pooled(
             "UMA probe: memcpy={:.1f} MiB/s (overhead {:.1f} us), backend={:.1f} MiB/s (overhead {:.1f} us), guess: UMA={}\n",
             memcpy_mib_s,
             memcpy_fit.overhead_us,
@@ -174,7 +174,7 @@ static bool supports_mul_mat(ggml_backend_t backend, ggml_context* ctx, ggml_typ
 #define LOAD_METADATA(name) GGML_ASSERT(loader.get_metadata(prefix, #name, name))
 #define LOAD_METADATA_NOPREFIX(name) GGML_ASSERT(loader.get_metadata(#name, name))
 
-static void load_adaln_linear(gguf_loader& loader, const std::string& prefix, Linear& linear, std::span<const int64_t> plus_one_chunks)
+static void load_adaln_linear(gguf_loader& loader, std::string_view prefix, Linear& linear, std::span<const int64_t> plus_one_chunks)
 {
     linear.weight = loader.get_gguf_tensor(prefix, "weight");
     loader.register_tensor(prefix, "weight", &linear.weight);
@@ -219,44 +219,44 @@ static inline float get_tensor_eps(const ggml_tensor* tensor)
         : 0.0f;
 }
 
-void BasicModule::OnLoad(gguf_loader& loader, const std::string& prefix)
+void BasicModule::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_TENSOR(weight);
     LOAD_OPTIONAL_TENSOR(bias);
 }
 
-void LayerNorm::OnLoad(gguf_loader& loader, const std::string& prefix)
+void LayerNorm::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_OPTIONAL_TENSOR(weight);
     LOAD_OPTIONAL_TENSOR(bias);
 }
 
-void CausalConvPositionEmbedding::OnLoad(gguf_loader& loader, const std::string& prefix)
+void CausalConvPositionEmbedding::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE_EX("conv1.0", conv1);
     LOAD_SUBMODULE_EX("conv2.0", conv2);
 }
 
-void InputEmbedding::OnLoad(gguf_loader& loader, const std::string& prefix)
+void InputEmbedding::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(proj);
     LOAD_SUBMODULE(conv_pos_embed);
 }
 
-void TimestepEmbedding::OnLoad(gguf_loader& loader, const std::string& prefix)
+void TimestepEmbedding::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE_EX("time_mlp.0", time_mlp_0);
     LOAD_SUBMODULE_EX("time_mlp.2", time_mlp_2);
 }
 
-void AdaLayerNormZero::OnLoad(gguf_loader& loader, const std::string& prefix)
+void AdaLayerNormZero::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     constexpr std::array<int64_t, 2> plus_one_chunks = { 1, 4 };
     load_adaln_linear(loader, combine_prefix(prefix, "linear"), linear, plus_one_chunks);
     LOAD_SUBMODULE(norm);
 }
 
-void Attention::OnLoad(gguf_loader& loader, const std::string& prefix)
+void Attention::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(to_q);
     LOAD_SUBMODULE(to_k);
@@ -264,13 +264,13 @@ void Attention::OnLoad(gguf_loader& loader, const std::string& prefix)
     LOAD_SUBMODULE_EX("to_out.0", to_out);
 }
 
-void FeedForward::OnLoad(gguf_loader& loader, const std::string& prefix)
+void FeedForward::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE_EX("ff.0.0", ff_0_0);
     LOAD_SUBMODULE_EX("ff.2", ff_2);
 }
 
-void DiTBlock::OnLoad(gguf_loader& loader, const std::string& prefix)
+void DiTBlock::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(attn_norm);
     LOAD_SUBMODULE(attn);
@@ -278,14 +278,14 @@ void DiTBlock::OnLoad(gguf_loader& loader, const std::string& prefix)
     LOAD_SUBMODULE(ff);
 }
 
-void AdaLayerNorm_Final::OnLoad(gguf_loader& loader, const std::string& prefix)
+void AdaLayerNorm_Final::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     constexpr std::array<int64_t, 1> plus_one_chunks = { 0 };
     load_adaln_linear(loader, combine_prefix(prefix, "linear"), linear, plus_one_chunks);
     LOAD_SUBMODULE(norm);
 }
 
-void DiT::OnLoad(gguf_loader& loader, const std::string& prefix)
+void DiT::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(time_embed);
     LOAD_SUBMODULE(input_embed);
@@ -300,7 +300,7 @@ void DiT::OnLoad(gguf_loader& loader, const std::string& prefix)
     for (int i = 0; i != depth; ++i)
     {
         auto& block = transformer_blocks[i];
-        auto name = std::format("{}.transformer_blocks.{}", prefix, i);
+        auto name = format_pooled("{}.transformer_blocks.{}", prefix, i);
         block.OnLoad(loader, name);
         block.attn.heads = heads;
     }
@@ -309,7 +309,7 @@ void DiT::OnLoad(gguf_loader& loader, const std::string& prefix)
     LOAD_SUBMODULE(proj_out);
 }
 
-void CausalConditionalCFM::OnLoad(gguf_loader& loader, const std::string& prefix)
+void CausalConditionalCFM::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(estimator);
 
@@ -320,7 +320,7 @@ void CausalConditionalCFM::OnLoad(gguf_loader& loader, const std::string& prefix
         t_span[i] = 1.f - std::cos(0.5f * 3.14159265358979323846f * i / diffusion_steps);
 }
 
-void PreLookaheadLayer::OnLoad(gguf_loader& loader, const std::string& prefix)
+void PreLookaheadLayer::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_METADATA(pre_lookahead_len);
 
@@ -328,7 +328,7 @@ void PreLookaheadLayer::OnLoad(gguf_loader& loader, const std::string& prefix)
     LOAD_SUBMODULE(conv2);
 }
 
-void CausalMaskedDiffWithDiT::OnLoad(gguf_loader& loader, const std::string& prefix)
+void CausalMaskedDiffWithDiT::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_METADATA(token_mel_ratio);
 
@@ -338,7 +338,7 @@ void CausalMaskedDiffWithDiT::OnLoad(gguf_loader& loader, const std::string& pre
     LOAD_SUBMODULE(decoder);
 }
 
-void CausalConvRNNF0Predictor::OnLoad(gguf_loader& loader, const std::string& prefix)
+void CausalConvRNNF0Predictor::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE_EX("condnet.0", condnet_0);
     LOAD_SUBMODULE_EX("condnet.2", condnet_2);
@@ -348,12 +348,12 @@ void CausalConvRNNF0Predictor::OnLoad(gguf_loader& loader, const std::string& pr
     LOAD_SUBMODULE(classifier);
 }
 
-void SourceModuleHnNSF::OnLoad(gguf_loader& loader, const std::string& prefix)
+void SourceModuleHnNSF::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(l_linear);
 }
 
-void Snake::OnLoad(gguf_loader& loader, const std::string& prefix)
+void Snake::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_TENSOR(alpha);
 
@@ -376,10 +376,10 @@ void Snake::OnLoad(gguf_loader& loader, const std::string& prefix)
     loader.register_derived_tensor(prefix, "inv_alpha", &inv_alpha, inv_ne, std::move(inv_alpha_data));
 }
 
-void ResBlock::OnLoad(gguf_loader& loader, const std::string& prefix)
+void ResBlock::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     int64_t id;
-    GGML_ASSERT(loader.find_metadata_key(combine_prefix(prefix, "dilations").c_str(), id));
+    GGML_ASSERT(loader.find_metadata_key(combine_prefix(prefix, "dilations"), id));
     GGML_ASSERT(loader.parser.arr_type(id) == GGUF_TYPE_INT32);
 
     const auto n_dilations = loader.parser.arr_n(id);
@@ -393,14 +393,14 @@ void ResBlock::OnLoad(gguf_loader& loader, const std::string& prefix)
         conv2.causal_type = CausalConv1d::causal_type_t::left;
         conv2.d = 1;
 
-        LOAD_SUBMODULE_EX(std::format("convs1.{}", i).c_str(), conv1);
-        LOAD_SUBMODULE_EX(std::format("convs2.{}", i).c_str(), conv2);
-        LOAD_SUBMODULE_EX(std::format("activations1.{}", i).c_str(), snk1);
-        LOAD_SUBMODULE_EX(std::format("activations2.{}", i).c_str(), snk2);
+        LOAD_SUBMODULE_EX(format_pooled("convs1.{}", i), conv1);
+        LOAD_SUBMODULE_EX(format_pooled("convs2.{}", i), conv2);
+        LOAD_SUBMODULE_EX(format_pooled("activations1.{}", i), snk1);
+        LOAD_SUBMODULE_EX(format_pooled("activations2.{}", i), snk2);
     }
 }
 
-void CausalHiFTGenerator::OnLoad(gguf_loader& loader, const std::string& prefix)
+void CausalHiFTGenerator::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(f0_predictor);
     LOAD_SUBMODULE(m_source);
@@ -420,7 +420,7 @@ void CausalHiFTGenerator::OnLoad(gguf_loader& loader, const std::string& prefix)
     GGML_ASSERT(loader.get_metadata(prefix, "istft_params.hop_len", hop_len));
 
     int64_t id;
-    GGML_ASSERT(loader.find_metadata_key(combine_prefix(prefix, "upsample_rates").c_str(), id));
+    GGML_ASSERT(loader.find_metadata_key(combine_prefix(prefix, "upsample_rates"), id));
     GGML_ASSERT(loader.parser.arr_type(id) == GGUF_TYPE_INT32);
 
     auto layers = loader.parser.arr_n(id);
@@ -434,7 +434,7 @@ void CausalHiFTGenerator::OnLoad(gguf_loader& loader, const std::string& prefix)
         int upsample_rate = upsample_rates[i];
         scale_factor *= upsample_rate;
         up.s = upsample_rate;
-        LOAD_SUBMODULE_EX(std::format("ups.{}", i).c_str(), up);
+        LOAD_SUBMODULE_EX(format_pooled("ups.{}", i), up);
     }
     
     source_downs.resize(layers);
@@ -447,8 +447,8 @@ void CausalHiFTGenerator::OnLoad(gguf_loader& loader, const std::string& prefix)
             down->s *= rate;
         source_downs[i].reset(down);
 
-        LOAD_SUBMODULE_EX(std::format("source_downs.{}", i).c_str(), *down);
-        LOAD_SUBMODULE_EX(std::format("source_resblocks.{}", i).c_str(), source_resblocks[i]);
+        LOAD_SUBMODULE_EX(format_pooled("source_downs.{}", i), *down);
+        LOAD_SUBMODULE_EX(format_pooled("source_resblocks.{}", i), source_resblocks[i]);
     }
     // Final block.
     {
@@ -458,32 +458,32 @@ void CausalHiFTGenerator::OnLoad(gguf_loader& loader, const std::string& prefix)
         conv->causal_type = CausalConv1d::causal_type_t::left;
         source_downs[layer_idx].reset(conv);
 
-        LOAD_SUBMODULE_EX(std::format("source_downs.{}", layer_idx).c_str(), *conv);
-        LOAD_SUBMODULE_EX(std::format("source_resblocks.{}", layer_idx).c_str(), source_resblocks[layer_idx]);
+        LOAD_SUBMODULE_EX(format_pooled("source_downs.{}", layer_idx), *conv);
+        LOAD_SUBMODULE_EX(format_pooled("source_resblocks.{}", layer_idx), source_resblocks[layer_idx]);
     }
 
     layers *= num_kernels;
     resblocks.resize(layers);
     for (size_t i = 0; i != layers; ++i)
-        LOAD_SUBMODULE_EX(std::format("resblocks.{}", i).c_str(), resblocks[i]);
+        LOAD_SUBMODULE_EX(format_pooled("resblocks.{}", i), resblocks[i]);
 
     LOAD_SUBMODULE(conv_post);
     conv_post.causal_type = CausalConv1d::causal_type_t::left;
 }
 
-void Qwen2MLP::OnLoad(gguf_loader& loader, const std::string& prefix)
+void Qwen2MLP::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(gate_proj);
     LOAD_SUBMODULE(up_proj);
     LOAD_SUBMODULE(down_proj);
 }
 
-void Qwen2RMSNorm::OnLoad(gguf_loader& loader, const std::string& prefix)
+void Qwen2RMSNorm::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_TENSOR(weight);
 }
 
-void Qwen2Attention::OnLoad(gguf_loader& loader, const std::string& prefix)
+void Qwen2Attention::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(q_proj);
     LOAD_SUBMODULE(k_proj);
@@ -491,7 +491,7 @@ void Qwen2Attention::OnLoad(gguf_loader& loader, const std::string& prefix)
     LOAD_SUBMODULE(o_proj);
 }
 
-void Qwen2DecoderLayer::OnLoad(gguf_loader& loader, const std::string& prefix)
+void Qwen2DecoderLayer::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_SUBMODULE(self_attn);
     LOAD_SUBMODULE(mlp);
@@ -499,7 +499,7 @@ void Qwen2DecoderLayer::OnLoad(gguf_loader& loader, const std::string& prefix)
     LOAD_SUBMODULE(post_attention_layernorm);
 }
 
-void CosyVoice3LM::OnLoad(gguf_loader& loader, const std::string& prefix)
+void CosyVoice3LM::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
     LOAD_TENSOR_EX("embed_tokens.weight", embed_tokens_weight);
     LOAD_TENSOR_EX("speech_embedding.weight", speech_embedding_weight);
@@ -522,8 +522,8 @@ void CosyVoice3LM::OnLoad(gguf_loader& loader, const std::string& prefix)
     for (int i = 0; i != num_hidden_layers; ++i)
     {
         auto& layer = layers[i];
-        auto name = std::format("{}.{}", layers_prefix, i);
-        LOAD_SUBMODULE_EX(name.c_str(), layer);
+        auto name = format_pooled("{}.{}", layers_prefix, i);
+        LOAD_SUBMODULE_EX(name, layer);
     }
 }
 
@@ -836,7 +836,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         if (diffusion_steps > CausalConditionalCFM::MAX_DIFFUSION_STEPS)
         {
             cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN,
-                std::format("decoder.diffusion_steps {} clamped to the maximum of {}.\n", diffusion_steps, CausalConditionalCFM::MAX_DIFFUSION_STEPS).c_str());
+                format_pooled("decoder.diffusion_steps {} clamped to the maximum of {}.\n", diffusion_steps, CausalConditionalCFM::MAX_DIFFUSION_STEPS).c_str());
             diffusion_steps = CausalConditionalCFM::MAX_DIFFUSION_STEPS;
         }
         flow.decoder.diffusion_steps = diffusion_steps;
@@ -956,18 +956,18 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         if (ec == std::errc{} && ptr == end)
         {
             max_buffer_size = requested != 0 ? requested : std::numeric_limits<size_t>::max();
-            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, std::format(
+            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, format_pooled(
                 "weights: max buffer size overridden to {} bytes (COSYVOICE_MAX_WEIGHT_BUFFER_SIZE)\n",
                 max_buffer_size).c_str());
 
             constexpr size_t small_buffer_warn_bytes = 64ull * 1024ull * 1024ull;
             if (requested != 0 && requested < small_buffer_warn_bytes)
-                cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, std::format(
+                cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, format_pooled(
                     "weights: COSYVOICE_MAX_WEIGHT_BUFFER_SIZE={} is very small; this creates many device "
                     "buffers and can slow down loading or fragment device memory.\n", requested).c_str());
         }
         else
-            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, std::format(
+            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, format_pooled(
                 "weights: ignoring invalid COSYVOICE_MAX_WEIGHT_BUFFER_SIZE=\"{}\"\n", env).c_str());
     }
 
@@ -1135,7 +1135,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         auto worker = workers + i;
 
         worker->position_ids = ggml_new_tensor_1d(shared->ctx.get(), GGML_TYPE_I32, shared->params.n_batch);
-        ggml_set_name(worker->position_ids, std::format("position_ids.{}", i).c_str());
+        ggml_set_name(worker->position_ids, format_pooled("position_ids.{}", i).c_str());
         alloc_device_tensor(worker->position_ids);
         ggml_set_param(worker->position_ids);
 
@@ -1151,7 +1151,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     if (device_buffers.size() > 1)
         cosyvoice_call_ggml_log_callback(
             GGML_LOG_LEVEL_INFO,
-            std::format(
+            format_pooled(
                 "weights: packed into {} buffers ({} MiB total, backend max {} MiB per buffer)\n",
                 device_buffers.size(), device_total >> 20, max_buffer_size >> 20
             ).c_str());
@@ -1310,7 +1310,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         const auto parsed = std::from_chars(value_text.data(), value_text.data() + value_text.size(), value);
         if (value_text.empty() || parsed.ec != std::errc() || parsed.ptr != value_text.data() + value_text.size() || value < 0)
         {
-            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, std::format(
+            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, format_pooled(
                 "ignoring invalid COSYVOICE_SCHED_RESERVE=\"{}\": expected a non-negative mel frame count.\n",
                 text).c_str());
         }
@@ -1324,7 +1324,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         {
             const auto derived = static_cast<int64_t>(shared->params.n_max_seq) * cv3_shared->flow.token_mel_ratio;
             sched_reserve_frames = value == 0 ? derived : std::min(value, derived);
-            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, std::format(
+            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, format_pooled(
                 "sched reserve: enabled for {} mel frames ({}).\n",
                 sched_reserve_frames,
                 value == 0 ? "derived from n_max_seq" : "from COSYVOICE_SCHED_RESERVE").c_str());

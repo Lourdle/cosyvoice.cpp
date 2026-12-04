@@ -7,7 +7,7 @@
 #include <array>
 #include <memory>
 #include <vector>
-#include <string>
+#include <string_view>
 
 struct gguf_loader;
 
@@ -22,7 +22,7 @@ constexpr size_t get_aligned_size(size_t size, size_t alignment)
 
 struct BasicModule
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* weight;
     ggml_tensor* bias;
@@ -42,7 +42,7 @@ struct LayerNorm : BasicModule
 {
     constexpr static float eps = 1e-6f;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x) const;
 };
@@ -53,7 +53,7 @@ struct CausalConvPositionEmbedding
     Conv1d conv1;
     Conv1d conv2;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_backend_op_capabilities capabilities) const;
 };
@@ -64,7 +64,7 @@ struct InputEmbedding
 
     CausalConvPositionEmbedding conv_pos_embed;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* cond, ggml_tensor* text_embed, ggml_tensor* spks, ggml_backend_op_capabilities capabilities) const;
 };
@@ -82,7 +82,7 @@ struct TimestepEmbedding
     Linear time_mlp_0;
     Linear time_mlp_2;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* t) const;
 };
@@ -93,7 +93,7 @@ struct AdaLayerNormZero
 
     LayerNorm norm;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     std::array<ggml_tensor*, 5> build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* emb) const;
 };
@@ -108,7 +108,7 @@ struct Attention
     Linear to_v;
     Linear to_out;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* position_ids, int64_t cut_len, cosyvoice_kv_cache* kv_cache, ggml_cgraph* gf, ggml_tensor* attn_mask, int layer_idx) const;
 };
@@ -118,7 +118,7 @@ struct FeedForward
     Linear ff_0_0;
     Linear ff_2;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x) const;
 };
@@ -131,7 +131,7 @@ struct DiTBlock
     LayerNorm ff_norm;
     FeedForward ff;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* time_emb, ggml_tensor* position_ids, int64_t cut_len, cosyvoice_kv_cache* kv_cache, ggml_cgraph* gf, ggml_tensor* attn_mask, int layer_idx) const;
 };
@@ -142,7 +142,7 @@ struct AdaLayerNorm_Final
 
     LayerNorm norm;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* emb) const;
 };
@@ -160,7 +160,7 @@ struct DiT
     int mel_dim;
     constexpr static int static_chunk_size = 50;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* mu, ggml_tensor* t, ggml_tensor* spks, ggml_tensor* cond, int64_t cut_len, ggml_tensor*& position_ids, ggml_backend_op_capabilities capabilities, cosyvoice_kv_cache* kv_cache, ggml_tensor** ref_attn_mask, ggml_cgraph* gf) const;
 };
@@ -174,7 +174,7 @@ struct CausalConditionalCFM
 
     DiT estimator;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     struct DiTContext
     {
@@ -197,7 +197,7 @@ struct PreLookaheadLayer
     Conv1d conv1;
     Conv1d conv2;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* inputs, bool streaming, uint32_t cut_len) const;
 };
@@ -211,7 +211,7 @@ struct CausalMaskedDiffWithDiT
     PreLookaheadLayer pre_lookahead_layer;
     CausalConditionalCFM decoder;
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     struct EncodeResult
     {
@@ -250,7 +250,7 @@ struct CausalConvRNNF0Predictor
 {
     CausalConvRNNF0Predictor();
 
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     CausalConv1d condnet_0;
     CausalConv1d condnet_2;
@@ -290,7 +290,7 @@ struct SineGen2
 
 struct SourceModuleHnNSF
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     SineGen2 l_sin_gen;
     Linear l_linear;
@@ -300,7 +300,7 @@ struct SourceModuleHnNSF
 
 struct Snake
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     static constexpr float no_div_by_zero = 0.000000001f;
     ggml_tensor* alpha = nullptr;
@@ -311,7 +311,7 @@ struct Snake
 
 struct ResBlock
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     std::vector<std::tuple<Snake, CausalConv1d, Snake, CausalConv1d>> convs;
 
@@ -332,7 +332,7 @@ struct CausalConv1dUpsample : CausalConv1dBase
 
 struct CausalHiFTGenerator
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     CausalConvRNNF0Predictor f0_predictor;
     SourceModuleHnNSF m_source;
@@ -368,7 +368,7 @@ struct CausalHiFTGenerator
 
 struct Qwen2MLP
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x) const;
 
@@ -379,7 +379,7 @@ struct Qwen2MLP
 
 struct Qwen2RMSNorm
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* hidden_states, float variance_epsilon) const;
 
@@ -388,7 +388,7 @@ struct Qwen2RMSNorm
 
 struct Qwen2Attention
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     Linear q_proj;
     Linear k_proj;
@@ -398,7 +398,7 @@ struct Qwen2Attention
 
 struct Qwen2DecoderLayer
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     Qwen2Attention self_attn;
     Qwen2MLP mlp;
@@ -408,7 +408,7 @@ struct Qwen2DecoderLayer
 
 struct CosyVoice3LM
 {
-    void OnLoad(gguf_loader& loader, const std::string& prefix);
+    void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* embed_tokens_weight;
     ggml_tensor* speech_embedding_weight;

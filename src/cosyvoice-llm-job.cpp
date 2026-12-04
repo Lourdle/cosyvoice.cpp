@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
-#include <format>
 #include <stdexcept>
 #include <vector>
 
@@ -265,7 +264,7 @@ bool cosyvoice_model_3::llm_job_ext(const int* text, uint32_t text_len, cosyvoic
         truncated = hit_limit && hard_cap;
         if (truncated && !stop_reached && !callback_stopped && accepted_before < max_len)
         {
-            auto message = std::format(
+            auto message = format_pooled(
                 "LLM reached the maximum token-to-text ratio ({} tokens); synthesis was truncated.\n",
                 max_len);
             cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, message.c_str());

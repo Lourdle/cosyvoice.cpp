@@ -1,4 +1,4 @@
-#include "cosyvoice-internal.h"
+﻿#include "cosyvoice-internal.h"
 #include "cosyvoice-audio.h"
 #include "common.h"
 
@@ -8,7 +8,6 @@ extern "C" {
 #include <libswresample/swresample.h>
 }
 
-#include <format>
 #include <algorithm>
 #include <cstring>
 #include <memory>
@@ -706,7 +705,7 @@ bool cosyvoice_audio_save_to_file(const char* filename, const float* data, uint3
         else if (strcasecmp(ext, ".opus") == 0) format = COSYVOICE_AUDIO_ENCODING_FORMAT_OPUS;
         else if (strcasecmp(ext, ".wav") != 0)
         {
-            const std::string warning = std::format("Unrecognized file extension ({}), defaulting to WAV format.\n", ext);
+            const auto warning = format_pooled("Unrecognized file extension ({}), defaulting to WAV format.\n", ext);
             cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, warning.c_str());
         }
 
