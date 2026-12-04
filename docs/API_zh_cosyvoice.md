@@ -38,6 +38,113 @@
 
 静态链接时定义 `COSYVOICE_STATIC` 可关闭导入属性；Windows 默认使用 `__declspec(dllimport)`。
 
+## COSYVOICE_VERSION / COSYVOICE_TARGET_VERSION
+
+### 语法
+
+```c
+#define COSYVOICE_VERSION_MAJOR 0
+#define COSYVOICE_VERSION_MINOR 3
+#define COSYVOICE_VERSION_PATCH 0
+
+#define COSYVOICE_VERSION_ENCODE(major, minor, patch) \
+    (((major) << 16) | ((minor) << 8) | (patch))
+#define COSYVOICE_VERSION \
+    COSYVOICE_VERSION_ENCODE(COSYVOICE_VERSION_MAJOR, COSYVOICE_VERSION_MINOR, COSYVOICE_VERSION_PATCH)
+
+#ifndef COSYVOICE_TARGET_VERSION
+#define COSYVOICE_TARGET_VERSION COSYVOICE_VERSION
+#endif
+```
+
+### 说明
+
+`cosyvoice.h` 的版本宏。`COSYVOICE_VERSION` 将 major/minor/patch 打包为 `major << 16 | minor << 8 | patch`，可以直接用于 `#if` 表达式。`COSYVOICE_TARGET_VERSION` 默认为当前版本；在包含头文件前定义它可以选择旧版结构体布局；若比头文件更新则编译报错。
+
+## cosyvoice_get_version
+
+### 语法
+
+```c
+COSYVOICE_API uint32_t cosyvoice_get_version(void);
+```
+
+### 说明
+
+返回打包的库版本号（`COSYVOICE_VERSION`）。
+
+## cosyvoice_get_version_string
+
+### 语法
+
+```c
+COSYVOICE_API const char* cosyvoice_get_version_string(void);
+```
+
+### 说明
+
+返回库版本字符串，例如 `"0.3.0"`。指针在进程生命周期内稳定。
+
+## cosyvoice_get_target_version
+
+### 语法
+
+```c
+COSYVOICE_API uint32_t cosyvoice_get_target_version(void);
+```
+
+### 说明
+
+返回库编译时使用的打包 `COSYVOICE_TARGET_VERSION`。在用调用方编译的 `cosyvoice_runtime_params_t` 调用 `cosyvoice_init_runtime()` 前，将它与调用方的 `COSYVOICE_TARGET_VERSION` 比较。
+
+## cosyvoice_get_build_commit
+
+### 语法
+
+```c
+COSYVOICE_API const char* cosyvoice_get_build_commit(void);
+```
+
+### 说明
+
+返回库编译所用源码树的短 git 提交哈希，取值为 CMake 最后一次配置构建时的状态。若带有 `-dirty` 后缀，表示当时存在未提交的已跟踪文件修改。无法获取 git 信息时返回 `"unknown"`。指针在进程生命周期内稳定。
+
+## cosyvoice_get_build_platform
+
+### 语法
+
+```c
+COSYVOICE_API const char* cosyvoice_get_build_platform(void);
+```
+
+### 说明
+
+返回库编译的目标平台，例如 `"Windows AMD64"` 或 `"Linux x86_64"`。指针在进程生命周期内稳定。
+
+## cosyvoice_get_build_compiler
+
+### 语法
+
+```c
+COSYVOICE_API const char* cosyvoice_get_build_compiler(void);
+```
+
+### 说明
+
+返回编译库所用的编译器，例如 `"MSVC 19.44.35207.1"` 或 `"GNU 14.2.0"`。指针在进程生命周期内稳定。
+
+## cosyvoice_get_build_config
+
+### 语法
+
+```c
+COSYVOICE_API const char* cosyvoice_get_build_config(void);
+```
+
+### 说明
+
+返回库编译使用的构建配置，例如 `"Debug"` 或 `"Release"`。构建系统未定义该值时返回 `"unknown"`。指针在进程生命周期内稳定。
+
 ## cosyvoice_kv_cache_type_t
 
 ### 语法
@@ -447,9 +554,9 @@ typedef struct cosyvoice_runtime_params
 
 该池服务于库内部的 C++ 容器（分词器、文本分块、prompt/TTS 状态）。不超过 32 KiB 的请求由池服务；更大或要求超对齐的请求直接使用系统分配器。该值不是硬性内存上限：预分配的 arena 用尽后，池会继续从系统堆分配。
 
-后续版本会直接在此结构体末尾追加新字段，而不是引入 v2/v3 版本化变体。调用方始终把自己头文件里的 `sizeof` 传给 `cosyvoice_init_runtime()`；该大小即调用方编译时所用的结构体版本，更新版本引入的字段按默认值处理。库接受所有已发布版本的结构体大小；其它大小会被当作调用方错误拒绝。
+新字段会追加在结构体末尾，并由 `COSYVOICE_TARGET_VERSION` 裁剪。调用方始终把自己头文件里的 `sizeof` 传给 `cosyvoice_init_runtime()`；该大小即调用方编译时所用的结构体版本，该大小不包含的字段按默认值处理。当前构建只接受 `sizeof(cosyvoice_runtime_params_t)`；后续构建会继续接受其仍支持的旧结构体大小。
 
-跳过加载后端通过 `backend_path` 表达，而不是新增 bool 字段；调用方无需仅为跳过后端库加载而引入新的结构体版本。`COSYVOICE_BACKEND_PATH_SKIP` 是一个无效指针值，只用于比较，不会被解引用，也不会传给 GGML。
+把 `backend_path` 设为 `COSYVOICE_BACKEND_PATH_SKIP` 即可跳过后端库加载，无需为此新增结构体版本。它是一个无效指针值，只用于比较，不会被解引用，也不会传给 GGML。
 
 ## cosyvoice_init_runtime
 
@@ -466,11 +573,11 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
 ### 参数
 
 - `params`：运行时选项。为 `NULL` 时，池使用 `COSYVOICE_MEMORY_POOL_BYTES`，`backend_path` 按 `NULL` 处理，`params_size` 被忽略。把 `backend_path` 设为 `COSYVOICE_BACKEND_PATH_SKIP` 可跳过后端共享库加载。
-- `params_size`：`params` 所指结构体的大小（字节）。传 `sizeof(cosyvoice_runtime_params_t)`。必须与某个已发布版本的结构体大小一致；其它值会带警告拒绝。
+- `params_size`：`params` 所指结构体的大小（字节）。传 `sizeof(cosyvoice_runtime_params_t)`。当前构建接受该大小；其它值会带警告拒绝。
 
 ### 返回值
 
-成功返回 `true`；配置非法、运行时已初始化，或池化容器已经分配过内存后无法启用池时返回 `false`。
+成功返回 `true`；配置非法、运行时已初始化、加载的 GGML 大版本与编译期 `GGML_VERSION` 不匹配，或池化容器已经分配过内存后无法启用池时返回 `false`。
 
 ### 备注
 
@@ -478,7 +585,7 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
 
 `cosyvoice_init_backend()` 和 `cosyvoice_init_backend_from_path()` 是 `cosyvoice_init_runtime()` 的 legacy 别名；前者跳过共享后端库加载，后者从指定路径加载共享后端库。两者都会应用内存池环境并消耗一次性运行时初始化机会。
 
-`params_size` 无法识别属于调用方错误：会带警告拒绝，但**不消耗**一次性初始化机会，修正后可以重试。
+`params_size` 无法识别或 GGML 大版本不匹配属于调用方错误：会带警告拒绝，但**不消耗**一次性初始化机会，修正后可以重试。
 
 ### 示例
 
