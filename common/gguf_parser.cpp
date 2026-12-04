@@ -1,4 +1,4 @@
-// Lightweight GGUF parser implementation.
+﻿// Lightweight GGUF parser implementation.
 
 #include "gguf_parser.h"
 
@@ -70,7 +70,7 @@ static inline bool read_gguf_string(const uint8_t*& p, const uint8_t* end, std::
 // gguf_parser methods
 // ---------------------------------------------------------------------------
 
-int64_t gguf_parser::find_key(const char* key_name) const
+int64_t gguf_parser::find_key(std::string_view key_name) const
 {
     for (int64_t i = 0; i < static_cast<int64_t>(kv.size()); ++i)
         if (kv[static_cast<size_t>(i)].key == key_name) return i;

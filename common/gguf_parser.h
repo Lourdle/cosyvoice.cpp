@@ -1,4 +1,4 @@
-// Lightweight GGUF parser
+﻿// Lightweight GGUF parser
 
 #pragma once
 
@@ -44,7 +44,7 @@ public:
 
     // ---- Accessors ----
 
-    int64_t find_key(const char* key_name) const;
+    int64_t find_key(std::string_view key_name) const;
 
     int64_t n_kv() const { return static_cast<int64_t>(kv.size()); }
     enum gguf_type arr_type(int64_t id) const;
