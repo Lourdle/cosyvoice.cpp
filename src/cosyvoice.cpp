@@ -5,7 +5,14 @@
 #include "common.h"
 
 #include <ggml-backend.h>
+#include "ggml-version.h"
+#include "cosyvoice-build-info.h"
 
+#ifndef COSYVOICE_BUILD_CONFIG
+    #define COSYVOICE_BUILD_CONFIG "unknown"
+#endif
+
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -14,7 +21,12 @@
 #include <random>
 #include <format>
 #include <mutex>
+#include <string_view>
+#include <system_error>
 #include <thread>
+
+static_assert(COSYVOICE_TARGET_VERSION == COSYVOICE_VERSION,
+    "COSYVOICE_TARGET_VERSION must match the version in include/cosyvoice.h");
 
 uint32_t cosyvoice_generate_random_seed()
 {
@@ -29,6 +41,43 @@ uint32_t cosyvoice_generate_random_seed()
     std::uniform_int_distribution<uint32_t> dist(0, UINT32_MAX);
     gen.seed(dist(gen) ^ gen() ^ seed);
     return dist(gen);
+}
+
+uint32_t cosyvoice_get_version()
+{
+    return COSYVOICE_VERSION;
+}
+
+const char* cosyvoice_get_version_string()
+{
+    return EXPAND_AND_STRINGIFY(COSYVOICE_VERSION_MAJOR) "."
+           EXPAND_AND_STRINGIFY(COSYVOICE_VERSION_MINOR) "."
+           EXPAND_AND_STRINGIFY(COSYVOICE_VERSION_PATCH);
+}
+
+uint32_t cosyvoice_get_target_version()
+{
+    return COSYVOICE_TARGET_VERSION;
+}
+
+const char* cosyvoice_get_build_commit()
+{
+    return COSYVOICE_BUILD_COMMIT;
+}
+
+const char* cosyvoice_get_build_platform()
+{
+    return COSYVOICE_BUILD_PLATFORM;
+}
+
+const char* cosyvoice_get_build_compiler()
+{
+    return COSYVOICE_BUILD_COMPILER;
+}
+
+const char* cosyvoice_get_build_config()
+{
+    return COSYVOICE_BUILD_CONFIG;
 }
 
 use_count_guard::use_count_guard(cosyvoice_model* model) : worker(model->worker)
@@ -102,9 +151,7 @@ struct cosyvoice_context_3 : cosyvoice_internal_context, cosyvoice_tokenizer, co
 
 namespace
 {
-    constexpr std::size_t kLegacyRuntimeParamsSizeV1 = offsetof(cosyvoice_runtime_params_t, backend_path);
     constexpr std::size_t kRuntimeParamsSizes[] = {
-        kLegacyRuntimeParamsSizeV1,
         sizeof(cosyvoice_runtime_params_t)
     };
 
@@ -124,6 +171,26 @@ namespace
             if (size == known)
                 return true;
         return false;
+    }
+
+    bool parse_ggml_version_major(const char* version, uint32_t& major)
+    {
+        if (!version)
+            return false;
+
+        std::string_view view(version);
+        if (!view.empty() && (view.front() == 'v' || view.front() == 'V'))
+            view.remove_prefix(1);
+
+        uint32_t parsed = 0;
+        const auto* first = view.data();
+        const auto* last = view.data() + view.size();
+        const auto [ptr, ec] = std::from_chars(first, last, parsed);
+        if (ec != std::errc{} || ptr == first)
+            return false;
+
+        major = parsed;
+        return true;
     }
 
     std::mutex g_runtime_init_mutex;
@@ -188,6 +255,31 @@ bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t par
     if (g_runtime_initialized)
     {
         cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, "memory pool: runtime is already initialized.\n");
+        return false;
+    }
+
+#ifdef GGML_VERSION_MAJOR
+    constexpr uint32_t compiled_ggml_major = GGML_VERSION_MAJOR;
+#else
+    uint32_t compiled_ggml_major = 0;
+    if (!parse_ggml_version_major(GGML_VERSION, compiled_ggml_major))
+    {
+        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, std::format(
+            "ggml: ignoring cosyvoice_init_runtime: cannot parse compiled GGML_VERSION \"{}\"\n",
+            GGML_VERSION).c_str());
+        return false;
+    }
+#endif
+
+    uint32_t runtime_ggml_major = 0;
+    const char* runtime_ggml_version = ggml_version();
+    if (!parse_ggml_version_major(runtime_ggml_version, runtime_ggml_major)
+        || compiled_ggml_major != runtime_ggml_major)
+    {
+        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, std::format(
+            "ggml: ignoring cosyvoice_init_runtime: version mismatch (compiled major {}, runtime major {}, compiled \"{}\", runtime \"{}\")\n",
+            compiled_ggml_major, runtime_ggml_major,
+            GGML_VERSION, runtime_ggml_version ? runtime_ggml_version : "<null>").c_str());
         return false;
     }
 

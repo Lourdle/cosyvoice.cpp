@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(cosyvoice VERSION 0.2.1 LANGUAGES C CXX)
+project(cosyvoice VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
 
@@ -161,6 +161,55 @@ target_include_directories(cosyvoice PRIVATE "vendor/miniaudio" "common")
 if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG" AND EXISTS "${FFMPEG_PREBUILT_DIR}/include")
     target_include_directories(cosyvoice PRIVATE "${FFMPEG_PREBUILT_DIR}/include")
 endif()
+
+math(EXPR COSYVOICE_VERSION_NUM
+     "(${PROJECT_VERSION_MAJOR} << 16) | (${PROJECT_VERSION_MINOR} << 8) | ${PROJECT_VERSION_PATCH}")
+target_compile_definitions(cosyvoice PRIVATE COSYVOICE_TARGET_VERSION=${COSYVOICE_VERSION_NUM})
+
+get_target_property(COSYVOICE_GGML_BASE_BINARY_DIR ggml-base BINARY_DIR)
+if(NOT COSYVOICE_GGML_BASE_BINARY_DIR OR NOT EXISTS "${COSYVOICE_GGML_BASE_BINARY_DIR}/ggml-version.h")
+    message(FATAL_ERROR "ggml-version.h was not found in ${COSYVOICE_GGML_BASE_BINARY_DIR}")
+endif()
+target_include_directories(cosyvoice PRIVATE "${COSYVOICE_GGML_BASE_BINARY_DIR}")
+
+# Build information reported by cosyvoice_get_build_*(). The git commit is
+# captured at configure time: rerun CMake after creating new commits.
+find_package(Git QUIET)
+set(COSYVOICE_BUILD_COMMIT "unknown")
+if(GIT_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        RESULT_VARIABLE COSYVOICE_GIT_COMMIT_RESULT
+        OUTPUT_VARIABLE COSYVOICE_GIT_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(COSYVOICE_GIT_COMMIT_RESULT EQUAL 0 AND NOT COSYVOICE_GIT_COMMIT STREQUAL "")
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" diff-index --quiet HEAD --
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            RESULT_VARIABLE COSYVOICE_GIT_DIRTY_RESULT
+            ERROR_QUIET
+        )
+        set(COSYVOICE_BUILD_COMMIT "${COSYVOICE_GIT_COMMIT}")
+        if(NOT COSYVOICE_GIT_DIRTY_RESULT EQUAL 0)
+            string(APPEND COSYVOICE_BUILD_COMMIT "-dirty")
+        endif()
+    endif()
+endif()
+
+set(COSYVOICE_BUILD_PLATFORM "${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR}")
+set(COSYVOICE_BUILD_COMPILER "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+
+set(COSYVOICE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${COSYVOICE_GENERATED_DIR}")
+configure_file(cmake/cosyvoice-build-info.h.in
+               "${COSYVOICE_GENERATED_DIR}/cosyvoice-build-info.h" @ONLY)
+target_include_directories(cosyvoice PRIVATE "${COSYVOICE_GENERATED_DIR}")
+target_compile_definitions(cosyvoice PRIVATE "COSYVOICE_BUILD_CONFIG=\"$<CONFIG>\"")
+message(STATUS "cosyvoice build info: ${COSYVOICE_BUILD_COMMIT}, "
+               "${COSYVOICE_BUILD_PLATFORM}, ${COSYVOICE_BUILD_COMPILER}")
 
 set_target_properties(cosyvoice PROPERTIES
     VERSION   ${PROJECT_VERSION}

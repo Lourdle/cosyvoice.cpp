@@ -16,11 +16,77 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// ----------------------------------------------------------------------------
+// Version
+// ----------------------------------------------------------------------------
+
+#define COSYVOICE_VERSION_MAJOR 0
+#define COSYVOICE_VERSION_MINOR 3
+#define COSYVOICE_VERSION_PATCH 0
+
+#define COSYVOICE_VERSION_ENCODE(major, minor, patch) \
+    (((major) << 16) | ((minor) << 8) | (patch))
+#define COSYVOICE_VERSION \
+    COSYVOICE_VERSION_ENCODE(COSYVOICE_VERSION_MAJOR, COSYVOICE_VERSION_MINOR, COSYVOICE_VERSION_PATCH)
+
+#ifndef COSYVOICE_TARGET_VERSION
+    #define COSYVOICE_TARGET_VERSION COSYVOICE_VERSION
+#endif
+
+#if COSYVOICE_TARGET_VERSION > COSYVOICE_VERSION
+    #error "COSYVOICE_TARGET_VERSION is newer than this header"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #else
     #include <stdbool.h>
 #endif
+
+/**
+ * @brief Packed library version. Use `COSYVOICE_VERSION_ENCODE` to compare.
+ */
+COSYVOICE_API uint32_t    cosyvoice_get_version();
+
+/**
+ * @brief Library version string, for example "0.3.0". The pointer is stable for the lifetime of the process.
+ */
+COSYVOICE_API const char* cosyvoice_get_version_string();
+
+/**
+ * @brief Packed `COSYVOICE_TARGET_VERSION` used to build the library.
+ *
+ * Use this to check that the header's `COSYVOICE_TARGET_VERSION` matches the
+ * struct layout accepted by `cosyvoice_init_runtime()`.
+ */
+COSYVOICE_API uint32_t    cosyvoice_get_target_version();
+
+/**
+ * @brief Short git commit hash of the source tree this library was built from.
+ *
+ * Captured when CMake last configured the build. A `-dirty` suffix means tracked
+ * files had uncommitted modifications at that time. Returns "unknown" when git
+ * information was unavailable. The pointer is stable for the lifetime of the process.
+ */
+COSYVOICE_API const char* cosyvoice_get_build_commit();
+
+/**
+ * @brief Target platform this library was built for, for example "Windows AMD64" or "Linux x86_64".
+ * The pointer is stable for the lifetime of the process.
+ */
+COSYVOICE_API const char* cosyvoice_get_build_platform();
+
+/**
+ * @brief Compiler used to build this library, for example "MSVC 19.44.35207.1" or "GNU 14.2.0".
+ * The pointer is stable for the lifetime of the process.
+ */
+COSYVOICE_API const char* cosyvoice_get_build_compiler();
+
+/**
+ * @brief Build configuration this library was compiled with, for example "Debug" or "Release".
+ * Returns "unknown" when the build system does not define one. The pointer is stable for the lifetime of the process.
+ */
+COSYVOICE_API const char* cosyvoice_get_build_config();
 
 // ----------------------------------------------------------------------------
 // Enumerations
@@ -317,10 +383,11 @@ COSYVOICE_API uint32_t cosyvoice_generate_random_seed();
 /**
  * @brief Process-wide runtime options.
  *
- * Future versions append new fields at the end of this struct instead of introducing
- * versioned variants. Callers pass `sizeof` their own struct to `cosyvoice_init_runtime()`;
- * the size identifies the struct version the caller was built against, and fields introduced
- * by newer versions fall back to their defaults.
+ * New fields are appended at the end and guarded by `COSYVOICE_TARGET_VERSION`, so a
+ * caller can opt into the struct layout of a particular release. Callers pass
+ * `sizeof` their own struct to `cosyvoice_init_runtime()`; the size identifies the
+ * struct version the caller was built against. Fields not present in that size keep
+ * their defaults.
  */
 typedef struct cosyvoice_runtime_params
 {
@@ -331,13 +398,13 @@ typedef struct cosyvoice_runtime_params
 /**
  * @brief Initialize process-wide runtime options and backend resources.
  * @param params Optional runtime parameters. When null, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool, the default backend path is used, and `params_size` is ignored.
- * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_runtime_params_t)`. Must match the size of a released struct version; any other value is rejected. Ignored when `params` is null.
- * @return True on success; false when the configuration is invalid, the runtime was already initialized, or the pool cannot be enabled after pooled containers have allocated.
+ * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_runtime_params_t)`. The current build accepts that size; any other value is rejected. Ignored when `params` is null.
+ * @return True on success; false when the configuration is invalid, the runtime was already initialized, the GGML major version differs from the build-time `GGML_VERSION`, or the pool cannot be enabled after pooled containers have allocated.
  * @note Call before loading models or tokenizers. The runtime can be initialized only once per process.
  * @note `COSYVOICE_MEMORY_POOL_BYTES` is applied when the library is loaded and takes precedence over `memory_pool_bytes`; an explicit call still initializes backend resources.
  * @note `backend_path` is only read during this call; the caller may free the string afterwards.
  * @note When `backend_path` is NULL, backend shared libraries are loaded from the default search path; when it is a directory, they are loaded from that directory. Set it to `COSYVOICE_BACKEND_PATH_SKIP` to skip loading and use only backends already linked into the process.
- * @note An unrecognized `params_size` is a caller error: it is rejected with a warning without consuming the one-time initialization.
+ * @note An unrecognized `params_size` or an incompatible GGML major version is rejected with a warning without consuming the one-time initialization.
  */
 COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t params_size);
 
