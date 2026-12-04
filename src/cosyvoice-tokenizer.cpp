@@ -1,4 +1,4 @@
-#include "cosyvoice-tokenizer.h"
+﻿#include "cosyvoice-tokenizer.h"
 #include "cosyvoice-loader.h"
 #include "unicode.h"
 
@@ -49,7 +49,7 @@ struct fragment_buffer_variant {
     fragment_buffer_variant(const std::string_view& _raw_text, int64_t _offset, int64_t _length)
         :
         type(fragment_buffer_kind::raw_text),
-        token((int)-1),
+        token(-1),
         raw_text(_raw_text),
         offset(_offset),
         length(_length) {
@@ -242,10 +242,12 @@ struct cosyvoice_vocab::impl {
     void partition_special_tokens(forward_list<fragment_buffer_variant>& buffer, bool parse_special) const;
 
     std::unique_ptr<char[]> text_pool;
-    unordered_map<std::string_view, int> token_to_id;
-    vector<token_data>              id_to_token;
-    vector<int>                     cache_special_tokens;
-    unordered_map<std::pair<std::string_view, std::string_view>, int, pair_hash> bpe_ranks;
+    uint32_t n_id_to_token = 0;
+    uint32_t n_cache_special_tokens = 0;
+    std::unordered_map<std::string_view, int> token_to_id;
+    std::unique_ptr<token_data[]>          id_to_token;
+    std::unique_ptr<int[]>                 cache_special_tokens;
+    std::unordered_map<std::pair<std::string_view, std::string_view>, int, pair_hash> bpe_ranks;
     std::unique_ptr<llm_tokenizer>       tokenizer;
 };
 
@@ -253,8 +255,9 @@ cosyvoice_vocab::cosyvoice_vocab() : pimpl_(new impl()) {}
 cosyvoice_vocab::~cosyvoice_vocab() { if (get_ref_count() == 1) delete pimpl_; }
 
 void cosyvoice_vocab::impl::partition_special_tokens(forward_list<fragment_buffer_variant>& buffer, bool parse_special) const {
-    for (const int special_id : cache_special_tokens) {
-        const auto& data = id_to_token.at(special_id);
+    for (uint32_t i = 0; i != n_cache_special_tokens; ++i) {
+        const int special_id = cache_special_tokens[i];
+        const auto& data = id_to_token[special_id];
         const auto& text = data.text;
 
         if (!parse_special && data.type == TOKEN_TYPE_CONTROL) continue;
@@ -354,10 +357,20 @@ void cosyvoice_vocab::load(gguf_metadata_loader& loader) {
     for (int i = 0; i < n_merges; i++)
         pool_size += loader.parser.arr_str(merges_keyidx, i).size();
 
-    pimpl_->id_to_token.resize(n_tokens);
+    uint32_t n_special_tokens = 0;
+    for (int i = 0; i != n_tokens; ++i) {
+        if (toktypes[i] == TOKEN_TYPE_CONTROL)
+            ++n_special_tokens;
+    }
+
+    pimpl_->n_id_to_token = static_cast<uint32_t>(n_tokens);
+    pimpl_->id_to_token = std::make_unique<token_data[]>(n_tokens);
+    pimpl_->n_cache_special_tokens = n_special_tokens;
+    pimpl_->cache_special_tokens = std::make_unique<int[]>(n_special_tokens);
     pimpl_->text_pool = std::make_unique<char[]>(pool_size);
     char* pool = pimpl_->text_pool.get();
     size_t pool_offset = 0;
+    uint32_t cache_special_offset = 0;
 
     for (int i = 0; i != n_tokens; i++) {
         const std::string_view word = loader.parser.arr_str(token_idx, i);
@@ -381,9 +394,10 @@ void cosyvoice_vocab::load(gguf_metadata_loader& loader) {
         token_data.type = static_cast<token_type>(toktypes[i]);
 
         if (token_data.type == TOKEN_TYPE_CONTROL)
-            pimpl_->cache_special_tokens.push_back(i);
+            pimpl_->cache_special_tokens[cache_special_offset++] = i;
     }
-    GGML_ASSERT(pimpl_->id_to_token.size() == pimpl_->token_to_id.size());
+    GGML_ASSERT(pimpl_->n_id_to_token == pimpl_->token_to_id.size());
+    GGML_ASSERT(cache_special_offset == pimpl_->n_cache_special_tokens);
 
     for (int i = 0; i < n_merges; i++) {
         const std::string_view word = loader.parser.arr_str(merges_keyidx, i);
@@ -406,7 +420,7 @@ void cosyvoice_vocab::load(gguf_metadata_loader& loader) {
 
     pimpl_->tokenizer = std::make_unique<llm_tokenizer_bpe>(loader);
 
-    std::sort(pimpl_->cache_special_tokens.begin(), pimpl_->cache_special_tokens.end(),
+    std::sort(pimpl_->cache_special_tokens.get(), pimpl_->cache_special_tokens.get() + pimpl_->n_cache_special_tokens,
         [&](const int a, const int b) {
             return pimpl_->id_to_token[a].text.size() > pimpl_->id_to_token[b].text.size();
         }

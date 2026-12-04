@@ -44,7 +44,7 @@ static float* cosyvoice_default_noise_callback(
 }
 
 cosyvoice_model_shared::cosyvoice_model_shared(const cosyvoice_model_params_t& params)
-    : params(params), ctx(nullptr), backend_uma(false), rand_noise_len(0), noise_callback(nullptr), noise_callback_ctx(nullptr) {}
+    : params(params), ctx(nullptr), backend_uma(false), rand_noise_len(0), n_buffers(0), noise_callback(nullptr), noise_callback_ctx(nullptr) {}
 
 cosyvoice_worker_context::cosyvoice_worker_context(ggml_backend_t backend)
     : backend(backend), cpu_backend(backend),
@@ -271,7 +271,7 @@ void cosyvoice_model::empty_buffer_cache()
 void cosyvoice_model_3::get_memory_usage(cosyvoice_memory_usage_t* usage)
 {
     usage->parameters = 0;
-    for (auto& buffer : shared->buffers)
+    for (auto& buffer : std::span(shared->buffers.get(), shared->n_buffers))
         usage->parameters += ggml_backend_buffer_get_size(buffer.get());
     if (shared->mmap_buffer)
         usage->parameters += ggml_backend_buffer_get_size(shared->mmap_buffer.get());

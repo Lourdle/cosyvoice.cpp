@@ -132,7 +132,7 @@ struct cosyvoice_prompt_speech
 
 struct cosyvoice_prompt
 {
-    vector<int> prompt_text;
+    std::vector<int> prompt_text;
     tokens_t orig_prompt_text;
     tokens_t llm_prompt_speech_tokens;
     tokens_t flow_prompt_speech_tokens;

@@ -114,7 +114,7 @@ cosyvoice_prompt_t cosyvoice_prompt_init_from_prompt_speech(cosyvoice_context_t 
     cosyvoice_tokenization_result_impl tokenized_text;
     constexpr const char endofprompt[] = "<|endofprompt|>";
     ctx->tokenize(ctx->get_instruction_prefix(), &tokenized_text, true);
-    prompt->prompt_text.swap(tokenized_text.tokens);
+    prompt->prompt_text.assign(tokenized_text.tokens.begin(), tokenized_text.tokens.end());
     ctx->tokenize(endofprompt, &tokenized_text, true);
     prompt->prompt_text.insert(prompt->prompt_text.end(), tokenized_text.tokens.begin(), tokenized_text.tokens.end());
 

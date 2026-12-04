@@ -13,6 +13,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <random>
+#include <set>
 #include <memory>
 #include <shared_mutex>
 
@@ -33,7 +34,7 @@ struct cosyvoice_model_shared
     // destroyed first.
     ggml_backend_buffer_ptr mmap_buffer;
 
-    vector<ggml_backend_buffer_ptr> buffers;
+    std::unique_ptr<ggml_backend_buffer_ptr[]> buffers;
     ggml_backend_buffer_ptr cpu_buffer;
 
     cosyvoice_model_params_t params;
@@ -48,6 +49,7 @@ struct cosyvoice_model_shared
     std::shared_mutex noise_mutex;
     std::unique_ptr<float[]> rand_noise;
     uint32_t rand_noise_len;
+    uint32_t n_buffers;
     cosyvoice_generation_config_t config;
     cosyvoice_noise_callback_t noise_callback;
     void* noise_callback_ctx;
@@ -219,8 +221,8 @@ struct cosyvoice_model_3_shared
     CausalHiFTGenerator hift;
     CosyVoice3LM llm;
 
-    set<int> stop_tokens;
-    set<int> silent_tokens;
+    std::set<int> stop_tokens;
+    std::set<int> silent_tokens;
 };
 
 struct cosyvoice_3_worker_context

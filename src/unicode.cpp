@@ -208,12 +208,12 @@ static const std::map<int, std::string> k_ucat_map = {
 };
 
 struct unicode_regex_splitter::impl {
-    string regex;
-    bool use_collapsed = false;
-    string regex_expr_collapsed;
+    std::string regex;
+    std::string regex_expr_collapsed;
     std::wstring wregex;
     pcre2_code_8*  code8  = nullptr;
     pcre2_code_16* code16 = nullptr;
+    bool use_collapsed = false;
 
     ~impl() {
         if (code8)  pcre2_code_free_8(code8);
@@ -221,7 +221,7 @@ struct unicode_regex_splitter::impl {
     }
 };
 
-static pcre2_code_8* compile_pcre2_8(const string& regex_expr) {
+static pcre2_code_8* compile_pcre2_8(const std::string& regex_expr) {
     int error_code = 0;
     PCRE2_SIZE error_offset = 0;
     pcre2_code_8* code = pcre2_compile_8(
@@ -343,7 +343,7 @@ static vector<size_t> unicode_regex_split_pcre2_16(pcre2_code_16* code, const st
     bpe_offsets.reserve(offsets.size()); // Reserve memory for the approximate size
 
     const PCRE2_UCHAR16* subject_base = nullptr;
-    std::vector<PCRE2_UCHAR16> wtext16_storage;
+    vector<PCRE2_UCHAR16> wtext16_storage;
     if (sizeof(wchar_t) == 2) {
         subject_base = reinterpret_cast<const PCRE2_UCHAR16*>(wtext.data());
     } else {

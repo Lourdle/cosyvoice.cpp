@@ -5,7 +5,6 @@
 #include <map>
 #include <new>
 #include <queue>
-#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -68,9 +67,6 @@ namespace cosyvoice
     template <class T>
     using forward_list = std::forward_list<T, allocator<T>>;
 
-    template <class Key, class Compare = std::less<Key>>
-    using set = std::set<Key, Compare, allocator<Key>>;
-
     template <class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
     using unordered_set = std::unordered_set<Key, Hash, KeyEqual, allocator<Key>>;
 
@@ -84,7 +80,6 @@ using cosyvoice::vector;
 using cosyvoice::map;
 using cosyvoice::unordered_map;
 using cosyvoice::forward_list;
-using cosyvoice::set;
 using cosyvoice::unordered_set;
 using cosyvoice::priority_queue;
 

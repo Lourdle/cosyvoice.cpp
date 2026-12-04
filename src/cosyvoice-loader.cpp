@@ -971,8 +971,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
                 "weights: ignoring invalid COSYVOICE_MAX_WEIGHT_BUFFER_SIZE=\"{}\"\n", env).c_str());
     }
 
-    auto& device_buffers = shared->buffers;
-    device_buffers.clear();
+    vector<ggml_backend_buffer_ptr> device_buffers;
     size_t device_bytes_left = device_total;
     size_t device_buffer_used = 0;
     size_t device_buffer_capacity = 0;
@@ -1156,6 +1155,10 @@ void cosyvoice_model_3::load(gguf_loader& loader)
                 "weights: packed into {} buffers ({} MiB total, backend max {} MiB per buffer)\n",
                 device_buffers.size(), device_total >> 20, max_buffer_size >> 20
             ).c_str());
+
+    shared->n_buffers = static_cast<uint32_t>(device_buffers.size());
+    shared->buffers = std::make_unique<ggml_backend_buffer_ptr[]>(shared->n_buffers);
+    std::move(device_buffers.begin(), device_buffers.end(), shared->buffers.get());
 
     auto rand_ini_buffer = std::make_unique<float[]>(hift.nb_harmonics + 1);
     rand_ini_buffer[0] = 0.f;
