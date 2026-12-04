@@ -137,7 +137,7 @@ COSYVOICE_SCHED_RESERVE=2048 cosyvoice-cli --model model.gguf --prompt-speech pr
 
 ## `COSYVOICE_MEMORY_POOL_BYTES`
 
-为库内部的 C++ 容器（分词器、文本分块、prompt/TTS 状态以及其它 `src/` 运行时结构）预分配一个进程级内存池。池由 `std::pmr::synchronized_pool_resource` 支持，初始化时预留 arena。不超过 32 KiB 的请求由池服务；更大或要求超对齐的请求直接走系统分配器。arena 用尽后池会继续从系统堆分配，因此该值不是硬性内存上限。
+为库内部按请求使用的 C++ 临时容器（分词器工作缓冲和输出、文本分块、文本归一化、以及 TTS/worker 工作缓冲区）预分配一个进程级内存池。加载后的模型、词表、prompt 和其它持久状态使用系统分配器。池由 `std::pmr::synchronized_pool_resource` 支持，初始化时预留 arena。不超过 32 KiB 的请求由池服务；更大或要求超对齐的请求直接走系统分配器。arena 用尽后池会继续从系统堆分配，因此该值不是硬性内存上限。
 
 取值是字节数：
 

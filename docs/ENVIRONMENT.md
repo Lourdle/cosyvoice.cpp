@@ -1,4 +1,4 @@
-# Environment Variables
+﻿# Environment Variables
 
 The runtime library (`cosyvoice`) and its tools read a small set of environment variables. All of them are optional and read on a best-effort basis; invalid values are ignored with a warning where applicable.
 
@@ -136,7 +136,7 @@ COSYVOICE_SCHED_RESERVE=2048 cosyvoice-cli --model model.gguf --prompt-speech pr
 
 ## `COSYVOICE_MEMORY_POOL_BYTES`
 
-Preallocates a process-wide memory pool for the library's internal C++ containers (tokenizer, text chunking, prompt/TTS state, and other `src/` runtime structures). The pool is backed by a `std::pmr::synchronized_pool_resource` with an arena reserved at runtime initialization. Requests up to 32 KiB are served from the pool; larger or over-aligned requests go directly to the system allocator. When the arena is exhausted the pool continues from the system heap, so the value is not a hard memory cap.
+Preallocates a process-wide memory pool for the library's per-request C++ scratch containers (tokenizer scratch and outputs, text chunking, text normalization, and TTS/worker working buffers). Loaded model, vocabulary, prompt, and other persistent state use the system allocator. The pool is backed by a `std::pmr::synchronized_pool_resource` with an arena reserved at runtime initialization. Requests up to 32 KiB are served from the pool; larger or over-aligned requests go directly to the system allocator. When the arena is exhausted the pool continues from the system heap, so the value is not a hard memory cap.
 
 The value is a size in bytes:
 

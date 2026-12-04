@@ -557,7 +557,7 @@ Process-wide runtime options passed to `cosyvoice_init_runtime()`. The call also
 
 ### Remarks
 
-The pool serves the library's internal C++ containers (tokenizer, text chunking, prompt/TTS state). Requests up to 32 KiB are pooled; larger or over-aligned requests use the system allocator directly. The value is not a hard memory cap: when the preallocated arena is exhausted the pool continues from the system heap.
+The pool serves the library's internal per-request scratch containers (tokenizer scratch and outputs, text chunking, text normalization, and TTS/worker working buffers). Loaded model, vocabulary, prompt, and other persistent state use the system allocator. Requests up to 32 KiB are pooled; larger or over-aligned requests use the system allocator directly. The value is not a hard memory cap: when the preallocated arena is exhausted the pool continues from the system heap.
 
 New fields are appended at the end of this struct and guarded by `COSYVOICE_TARGET_VERSION`, so callers can select the struct layout of a particular release. Callers pass `sizeof` their own struct to `cosyvoice_init_runtime()`; the size identifies the struct version the caller was built against, and fields not present in that size keep their defaults. The current build accepts exactly `sizeof(cosyvoice_runtime_params_t)`; future builds will continue to accept older struct sizes they still support.
 

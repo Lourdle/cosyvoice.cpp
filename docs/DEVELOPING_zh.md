@@ -90,4 +90,4 @@ target_include_directories(my-tool PRIVATE ../include)
 
 ## `src/` 内部容器分配器
 
-`src/` 热路径中的容器使用 `src/cosyvoice-memory.h` 提供的别名（`string`、`vector`、`map`、`unordered_map`、`forward_list`、`set`、`unordered_set`、`priority_queue`）。这些别名使用零大小 allocator，接入 `cosyvoice_init_runtime()`（`COSYVOICE_MEMORY_POOL_BYTES`）配置的进程级内存池；池关闭时回退到系统分配器。不要在 `include/`、`common/`、`tools/` 或 `tests/` 中使用这些别名，这些边界继续使用 `std::`。静态存储期的缓存和文件级容器保持 `std::`，避免静态初始化依赖运行时内存池。
+`src/` 中按请求使用的临时容器和热路径容器使用 `src/cosyvoice-memory.h` 提供的别名（`string`、`vector`、`map`、`unordered_map`、`forward_list`、`unordered_set`、`priority_queue`）。这些别名使用零大小 allocator，接入 `cosyvoice_init_runtime()`（`COSYVOICE_MEMORY_POOL_BYTES`）配置的进程级内存池；池关闭时回退到系统分配器。加载后长期保留的状态（词表映射与数组、模型缓冲所有权数组、prompt token 文本、编译后的 Unicode 正则、stop/silent token 集合）继续使用 `std::` 容器；加载完成后大小固定的 vector 使用 `std::unique_ptr<T[]>`，并显式保存数量。加入小的整数计数字段时，应把它放在同宽度字段旁边，避免结构体产生额外空隙。不要在 `include/`、`common/`、`tools/` 或 `tests/` 中使用这些别名，这些边界继续使用 `std::`。静态存储期的缓存和文件级容器保持 `std::`，避免静态初始化依赖运行时内存池。
