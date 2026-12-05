@@ -637,6 +637,30 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 
 从 `dir_path` 加载共享后端库、初始化 ggml 计时、应用内存池环境，并消耗一次性运行时初始化机会。
 
+## COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE / _LLM_USE_FLASH_ATTN / _FLOW_USE_FLASH_ATTN / _LLM_ALLOW_KV_CACHE_FALLBACK / _DIT_ALLOW_KV_CACHE_FALLBACK
+
+### 语法
+
+```c
+#define COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE            (1u << 0)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_USE_FLASH_ATTN          (1u << 1)
+#define COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN         (1u << 2)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK (1u << 3)
+#define COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK (1u << 4)
+```
+
+### 说明
+
+`cosyvoice_model_params_t::flags` 的位位置。每个 bit 对应结构体中的同名布尔位段。bit 5-31 保留，应保持为 0。
+
+### 取值
+
+- `COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE`（bit 0）：`strict_seed_mode`。
+- `COSYVOICE_MODEL_PARAMS_FLAG_LLM_USE_FLASH_ATTN`（bit 1）：`llm_use_flash_attn`。
+- `COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN`（bit 2）：`flow_use_flash_attn`。
+- `COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK`（bit 3）：`llm_allow_kv_cache_fallback`。
+- `COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK`（bit 4）：`dit_allow_kv_cache_fallback`。
+
 ## cosyvoice_model_params_t
 
 ### 语法
@@ -644,10 +668,19 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 ```c
 typedef struct cosyvoice_model_params
 {
-    bool strict_seed_mode;
-    bool llm_use_flash_attn;
-    bool flow_use_flash_attn;
-    bool llm_allow_kv_cache_fallback;
+    union
+    {
+        struct
+        {
+            uint32_t strict_seed_mode : 1;
+            uint32_t llm_use_flash_attn : 1;
+            uint32_t flow_use_flash_attn : 1;
+            uint32_t llm_allow_kv_cache_fallback : 1;
+            uint32_t dit_allow_kv_cache_fallback : 1;
+            uint32_t : 27;
+        };
+        uint32_t flags;
+    };
     cosyvoice_kv_cache_type_t llm_kv_cache_type;
     cosyvoice_inference_buffer_policy_t inference_buffer_policy;
 
@@ -660,7 +693,6 @@ typedef struct cosyvoice_model_params
     void* sampler_ctx;
 
     cosyvoice_kv_cache_type_t dit_kv_cache_type;
-    bool dit_allow_kv_cache_fallback;
     uint32_t dit_kv_fixed_slots;
     uint32_t dit_kv_offloadable_slots;
     uint32_t dit_kv_cache_length;
@@ -677,6 +709,7 @@ typedef struct cosyvoice_model_params
 
 ### 主要字段
 
+- `flags`：`COSYVOICE_MODEL_PARAMS_FLAG_*` 原始位掩码，与五个布尔位段互为别名；bit 5-31 保留，应保持为 0。
 - `llm_use_flash_attn`、`flow_use_flash_attn`：LLM 和 Flow 的 Flash Attention 开关。
 - `llm_kv_cache_type`：LLM KV 缓存类型，可为统一枚举值，也可为 `COSYVOICE_MAKE_SEPARATE_KV_CACHE` 打包值。
 - `llm_allow_kv_cache_fallback`：不支持时是否允许回退 KV 类型。
@@ -692,7 +725,7 @@ typedef struct cosyvoice_model_params
 
 ### 备注
 
-后续版本会在末尾追加新字段，不引入版本化变体。输出 API 接受 `params_size`，库据此识别调用方结构体版本。
+五个布尔选项共用一个 32 位字。未来 flags 可使用保留的 bit 5-31；新的非标志字段仍追加在末尾，不引入版本化变体。输出 API 接受 `params_size`，库据此识别调用方结构体版本。
 
 ## cosyvoice_init_default_model_params
 
@@ -707,7 +740,7 @@ COSYVOICE_API bool cosyvoice_init_default_model_params(
 
 ### 说明
 
-用库默认值填充 `params`。
+用库默认值填充 `params`。五个 flag bit 全部启用。
 
 ### 参数
 

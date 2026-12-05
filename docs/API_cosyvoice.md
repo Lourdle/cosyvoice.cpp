@@ -642,6 +642,32 @@ Legacy alias for `cosyvoice_init_runtime()` using `dir_path` as `backend_path`.
 
 Loads backend shared libraries from `dir_path`, initializes ggml timing, applies the memory pool environment, and consumes the one-time runtime initialization.
 
+## COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE / _LLM_USE_FLASH_ATTN / _FLOW_USE_FLASH_ATTN / _LLM_ALLOW_KV_CACHE_FALLBACK / _DIT_ALLOW_KV_CACHE_FALLBACK
+
+### Syntax
+
+```c
+#define COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE            (1u << 0)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_USE_FLASH_ATTN          (1u << 1)
+#define COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN         (1u << 2)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK (1u << 3)
+#define COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK (1u << 4)
+```
+
+### Description
+
+Bit positions in `cosyvoice_model_params_t::flags`. Each bit aliases the
+corresponding boolean bitfield in the struct. Bits 5-31 are reserved and should
+remain zero.
+
+### Values
+
+- `COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE` (bit 0): `strict_seed_mode`.
+- `COSYVOICE_MODEL_PARAMS_FLAG_LLM_USE_FLASH_ATTN` (bit 1): `llm_use_flash_attn`.
+- `COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN` (bit 2): `flow_use_flash_attn`.
+- `COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK` (bit 3): `llm_allow_kv_cache_fallback`.
+- `COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK` (bit 4): `dit_allow_kv_cache_fallback`.
+
 ## cosyvoice_model_params_t
 
 ### Syntax
@@ -649,10 +675,19 @@ Loads backend shared libraries from `dir_path`, initializes ggml timing, applies
 ```c
 typedef struct cosyvoice_model_params
 {
-    bool strict_seed_mode;
-    bool llm_use_flash_attn;
-    bool flow_use_flash_attn;
-    bool llm_allow_kv_cache_fallback;
+    union
+    {
+        struct
+        {
+            uint32_t strict_seed_mode : 1;
+            uint32_t llm_use_flash_attn : 1;
+            uint32_t flow_use_flash_attn : 1;
+            uint32_t llm_allow_kv_cache_fallback : 1;
+            uint32_t dit_allow_kv_cache_fallback : 1;
+            uint32_t : 27;
+        };
+        uint32_t flags;
+    };
     cosyvoice_kv_cache_type_t llm_kv_cache_type;
     cosyvoice_inference_buffer_policy_t inference_buffer_policy;
 
@@ -665,7 +700,6 @@ typedef struct cosyvoice_model_params
     void* sampler_ctx;
 
     cosyvoice_kv_cache_type_t dit_kv_cache_type;
-    bool dit_allow_kv_cache_fallback;
     uint32_t dit_kv_fixed_slots;
     uint32_t dit_kv_offloadable_slots;
     uint32_t dit_kv_cache_length;
@@ -682,6 +716,7 @@ Flat parameters used when loading a model. This struct combines the legacy `cosy
 
 ### Key fields
 
+- `flags`: Raw bitmask of `COSYVOICE_MODEL_PARAMS_FLAG_*` values. It aliases the five boolean bitfields; bits 5-31 are reserved and should remain zero.
 - `llm_use_flash_attn`, `flow_use_flash_attn`: Flash-attention toggles for LLM and Flow.
 - `llm_kv_cache_type`: Requested LLM KV-cache storage type, either unified or packed with `COSYVOICE_MAKE_SEPARATE_KV_CACHE`.
 - `llm_allow_kv_cache_fallback`: Allows fallback to a flash-attention-compatible KV type when unsupported.
@@ -697,7 +732,7 @@ Flat parameters used when loading a model. This struct combines the legacy `cosy
 
 ### Remarks
 
-Future versions append new fields at the end instead of introducing versioned variants. Output APIs take `params_size` so the library can identify the caller's struct version.
+The five boolean options share one 32-bit word. Future flags may use reserved bits 5-31; new non-flag fields are appended at the end instead of introducing versioned variants. Output APIs take `params_size` so the library can identify the caller's struct version.
 
 ## cosyvoice_init_default_model_params
 
@@ -712,7 +747,7 @@ COSYVOICE_API bool cosyvoice_init_default_model_params(
 
 ### Description
 
-Fills `params` with the library defaults for `cosyvoice_model_params_t`.
+Fills `params` with the library defaults for `cosyvoice_model_params_t`. All five flag bits are enabled.
 
 ### Parameters
 
