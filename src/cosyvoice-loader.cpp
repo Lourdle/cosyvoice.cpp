@@ -1209,17 +1209,21 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     for (uint32_t i = 0; i != shared->params.n_workers; ++i)
         workers[i].config = shared->config;
 
+    bool llm_use_flash_attn = shared->params.llm_use_flash_attn;
     auto [llm_k_type, llm_v_type] = cosyvoice_check_kv_cache_types(worker->ctx0.get(), worker->backend.get(),
-        shared->params.llm_use_flash_attn, cv3_shared->llm.num_attention_heads, cv3_shared->llm.num_key_value_heads,
+        llm_use_flash_attn, cv3_shared->llm.num_attention_heads, cv3_shared->llm.num_key_value_heads,
         cv3_shared->llm.layers[0].self_attn.q_proj, cv3_shared->llm.layers[0].self_attn.k_proj, cv3_shared->llm.layers[0].self_attn.v_proj,
         shared->params.llm_allow_kv_cache_fallback, reinterpret_cast<kv_cache_type_union&>(shared->params.llm_kv_cache_type));
+    shared->params.llm_use_flash_attn = llm_use_flash_attn;
 
+    bool flow_use_flash_attn = shared->params.flow_use_flash_attn;
     auto [dit_k_type, dit_v_type] = shared->params.dit_kv_fixed_slots != 0 ?
         cosyvoice_check_kv_cache_types(worker->ctx0.get(), worker->backend.get(),
-            shared->params.flow_use_flash_attn, cv3_shared->flow.decoder.estimator.transformer_blocks[0].attn.heads, cv3_shared->flow.decoder.estimator.transformer_blocks[0].attn.heads,
+            flow_use_flash_attn, cv3_shared->flow.decoder.estimator.transformer_blocks[0].attn.heads, cv3_shared->flow.decoder.estimator.transformer_blocks[0].attn.heads,
             cv3_shared->flow.decoder.estimator.transformer_blocks[0].attn.to_q, cv3_shared->flow.decoder.estimator.transformer_blocks[0].attn.to_k, cv3_shared->flow.decoder.estimator.transformer_blocks[0].attn.to_v,
             shared->params.dit_allow_kv_cache_fallback, reinterpret_cast<kv_cache_type_union&>(shared->params.dit_kv_cache_type))
         : std::tuple<ggml_type, ggml_type>();
+    shared->params.flow_use_flash_attn = flow_use_flash_attn;
 
     for (auto& worker : std::span(workers, shared->params.n_workers))
     {

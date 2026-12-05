@@ -279,15 +279,44 @@ typedef int (*cosyvoice_sampler_ext_t)(
 #define COSYVOICE_KV_CACHE_FALLBACK(t)     ((cosyvoice_kv_cache_type_t)(((t) >> 10) & 0x1F))
 
 /**
+ * @brief Bit positions in cosyvoice_model_params_t::flags.
+ */
+#define COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE            (1u << 0)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_USE_FLASH_ATTN          (1u << 1)
+#define COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN         (1u << 2)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK (1u << 3)
+#define COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK (1u << 4)
+
+/**
  * @brief Flat parameters used when loading a model.
+ *
+ * The five boolean options share one 32-bit word: `flags` is the raw bitmask
+ * and the bitfields are aliases for the individual flags. Bits 5-31 are reserved.
  */
 typedef struct cosyvoice_model_params
 {
-    bool strict_seed_mode;    ///< Strictly guarantees that repeated generations with the same sampler seed produce identical results. Default: true.
-
-    bool llm_use_flash_attn;  ///< Use flash attention for the LLM if supported by the backend.
-    bool flow_use_flash_attn; ///< Use flash attention for the Flow module if supported.
-    bool llm_allow_kv_cache_fallback; ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
+    union
+    {
+        struct
+        {
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__) || defined(_BYTE_ORDER) && (_BYTE_ORDER == _BIG_ENDIAN) || defined(__BIG_ENDIAN__) && !defined(__LITTLE_ENDIAN__) || defined(__ARMEB__) || defined(__MIPSEB__) || defined(__sparc__)
+            uint32_t : 27;                              ///< Reserved bits.
+            uint32_t dit_allow_kv_cache_fallback : 1;   ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
+            uint32_t llm_allow_kv_cache_fallback : 1;   ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
+            uint32_t flow_use_flash_attn : 1;           ///< Use flash attention for the Flow module if supported.
+            uint32_t llm_use_flash_attn : 1;            ///< Use flash attention for the LLM if supported by the backend.
+            uint32_t strict_seed_mode : 1;              ///< Strictly guarantees that repeated generations with the same sampler seed produce identical results. Default: true.
+#else
+            uint32_t strict_seed_mode : 1;              ///< Strictly guarantees that repeated generations with the same sampler seed produce identical results. Default: true.
+            uint32_t llm_use_flash_attn : 1;            ///< Use flash attention for the LLM if supported by the backend.
+            uint32_t flow_use_flash_attn : 1;           ///< Use flash attention for the Flow module if supported.
+            uint32_t llm_allow_kv_cache_fallback : 1;   ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
+            uint32_t dit_allow_kv_cache_fallback : 1;   ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
+            uint32_t : 27;                              ///< Reserved bits.
+#endif
+        };
+        uint32_t flags; ///< Bitmask of COSYVOICE_MODEL_PARAMS_FLAG_* values. Bits 5-31 are reserved.
+    };
 
     union
     {
@@ -346,7 +375,6 @@ typedef struct cosyvoice_model_params
         };
         cosyvoice_kv_cache_type_t dit_kv_cache_type;                     ///< The data type of the KV cache in the DiT module.
     };
-    bool     dit_allow_kv_cache_fallback; ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
     uint32_t dit_kv_fixed_slots;          ///< Number of fixed (non-offloadable) DiT KV slots.
     uint32_t dit_kv_offloadable_slots;    ///< Number of offloadable DiT KV slots.
     uint32_t dit_kv_cache_length;         ///< Maximum sequence length for the DiT KV cache. 0 to use default (n_max_seq * 10).
