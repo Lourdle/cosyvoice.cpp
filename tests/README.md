@@ -4,13 +4,14 @@ Model-backed tests that exercise the runtime directly, without the HTTP server.
 They load a CosyVoice 3 GGUF model (and, for TTS, a `prompt_speech.gguf`) from
 disk and print pass/fail results to stdout. They are manual tools: they need a
 real model, a working backend, and enough VRAM/RAM, so they are opt-in at
-configure time and are not run by a plain `ctest`.
+configure time and are not run by a plain `ctest`. `test-gguf-parser` is the
+exception: it builds its own tiny GGUF buffers and needs no model or backend.
 
 ## Build
 
 ```sh
 cmake -S . -B build -DCOSYVOICE_BUILD_TESTS=ON
-cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete test-memory-zerocopy
+cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete test-memory-zerocopy test-gguf-parser
 ```
 
 The executables land in `build/bin/<config>/` next to the shared library they
@@ -25,6 +26,25 @@ load (`cosyvoice`, `ggml`, and the backend DLLs).
 - A backend that supports the model. `CUDA0` for NVIDIA GPUs, `CPU`, or `MTL0`
   on Apple Silicon. Use the name printed by the backend registry at startup if
   unsure.
+
+## `test-gguf-parser`
+
+Synthetic regression for `gguf_parser`. It builds minimal GGUF buffers in
+memory - with full control over the header, tensor record, declared alignment,
+and available data bytes - and checks that valid files parse while malformed
+ones are rejected. Covered cases include bad magic, unsupported version,
+truncated headers, tensor data that does not fit the buffer, offset gaps,
+non-power-of-two alignment, oversized tensor/KV counts, dimensions whose
+element count or byte size would overflow, and null or empty buffers. It also
+verifies the tensor names, types, sizes, and data pointers produced for a valid
+file. Passing model paths additionally parses each file from a mapping,
+cross-checks the stored byte size against `ggml_nbytes`, and validates the real
+GGUF layout without a backend.
+
+```sh
+build/bin/test-gguf-parser
+build/bin/test-gguf-parser /path/to/CosyVoice3-2512_Q4_K_M.gguf
+```
 
 ## `test-llm-graph-reuse`
 
@@ -252,7 +272,14 @@ backends. It reads the model file into memory at an intentionally unaligned
 offset and loads it twice through `cosyvoice_load_model_from_memory()` - once
 with `zero_copy` set and once with the copy path - and requires bit-identical
 audio for the same text and seed. The unaligned offset checks that the loader
-aligns the weight view instead of aborting on the backend alignment assert.
+aligns the weight view instead of aborting on the backend alignment assert. The
+zero-copy load also duplicates the context, releases the original handle, and
+synthesizes from the duplicate to check that the shared in-place buffer outlives
+the first handle.
+
+It also rejects truncated buffers on both weight paths, including one call with a
+caller-supplied backend (the loader consumes it on failure), and loads once with
+`params == NULL` and `zero_copy` set to cover the default-parameter path.
 
 ```sh
 build/bin/test-memory-zerocopy /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU prompt_speech.gguf "你好。"

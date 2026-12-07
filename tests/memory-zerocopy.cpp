@@ -75,7 +75,63 @@ bool zero_copy_expected(const options& opt)
     return props.type == GGML_BACKEND_DEVICE_TYPE_CPU && props.caps.buffer_from_host_ptr;
 }
 
-bool run(const options& opt, const void* data, size_t size, bool zero_copy, result& out)
+// Backend alignment the loader must satisfy before handing a host pointer to it.
+size_t tensor_alignment(const options& opt)
+{
+    ggml_backend_t backend = ggml_backend_init_by_name(opt.device, nullptr);
+    if (!backend)
+        return 32;
+
+    const size_t alignment = ggml_backend_buft_get_alignment(ggml_backend_get_default_buffer_type(backend));
+    ggml_backend_free(backend);
+    return alignment != 0 ? alignment : 1;
+}
+
+// A truncated buffer must be rejected by the loader instead of crashing or reading
+// past the end. The same parse check covers both weight paths.
+bool load_rejected(const options& opt, const void* data, size_t size, bool zero_copy)
+{
+    const cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
+        data, size, zero_copy, nullptr, nullptr, opt.threads);
+    if (ctx)
+    {
+        cosyvoice_free(ctx);
+        return false;
+    }
+    return true;
+}
+
+// A caller-supplied backend is consumed by the loader even when loading fails.
+bool load_rejected_with_backend(const options& opt, const void* data, size_t size)
+{
+    ggml_backend_t backend = ggml_backend_init_by_name(opt.device, nullptr);
+    if (!backend)
+        return true; // device unavailable; `run` reports it
+
+    const cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
+        data, size, true, nullptr, backend, opt.threads);
+    if (ctx)
+    {
+        cosyvoice_free(ctx);
+        return false;
+    }
+    // The loader owns `backend` now, so do not free it here.
+    return true;
+}
+
+// `params == NULL` must take the default-parameter path through the in-place loader.
+bool load_with_default_params(const options& opt, const void* data, size_t size)
+{
+    const cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
+        data, size, true, nullptr, nullptr, opt.threads);
+    if (!ctx)
+        return false;
+
+    cosyvoice_free(ctx);
+    return true;
+}
+
+bool run(const options& opt, const void* data, size_t size, bool zero_copy, result& out, bool duplicate = false)
 {
     cosyvoice_model_params_t params = {};
     cosyvoice_init_default_model_params(&params, sizeof(params));
@@ -93,12 +149,27 @@ bool run(const options& opt, const void* data, size_t size, bool zero_copy, resu
         return false;
     }
 
-    const cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
+    cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
         data, size, zero_copy, &params, backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s from memory\n", opt.model);
         return false;
+    }
+
+    // The duplicate must keep the shared in-place weight buffer alive after the
+    // original handle is released.
+    if (duplicate)
+    {
+        const cosyvoice_context_t copy = cosyvoice_duplicate_context(ctx);
+        if (!copy)
+        {
+            std::fprintf(stderr, "failed to duplicate context\n");
+            cosyvoice_free(ctx);
+            return false;
+        }
+        cosyvoice_free(ctx);
+        ctx = copy;
     }
 
     const cosyvoice_prompt_speech_t ps = cosyvoice_prompt_speech_load_from_file(opt.prompt_speech);
@@ -186,11 +257,16 @@ int tool_entry(int argc, char** argv)
 
     // Keep the GGUF view unaligned on purpose: the loader must align it before it
     // hands the buffer to the CPU backend.
-    std::vector<uint8_t> storage(size + 32);
+    const size_t alignment = tensor_alignment(opt);
+    std::vector<uint8_t> storage(size + alignment);
     const auto address = reinterpret_cast<uintptr_t>(storage.data());
-    size_t shift = 1;
-    while ((address + shift) % 32 == 0)
-        ++shift;
+    size_t shift = 0;
+    if (alignment > 1)
+    {
+        shift = 1;
+        while ((address + shift) % alignment == 0)
+            ++shift;
+    }
 
     auto* model = storage.data() + shift;
     if (!in.read(reinterpret_cast<char*>(model), static_cast<std::streamsize>(size)))
@@ -199,11 +275,28 @@ int tool_entry(int argc, char** argv)
         return 1;
     }
 
-    std::printf("buffer: %zu bytes at offset %zu (address %% 32 = %zu)\n",
-        size, shift, (address + shift) % 32);
+    std::printf("buffer: %zu bytes at offset %zu (address %% %zu = %zu)\n",
+        size, shift, alignment, (address + shift) % alignment);
+
+    // Truncated and empty buffers must fail cleanly instead of reading past the end.
+    if (!load_rejected(opt, model, size / 2, true)
+        || !load_rejected(opt, model, size / 2, false)
+        || !load_rejected(opt, model, 0, true)
+        || !load_rejected_with_backend(opt, model, size / 2))
+    {
+        std::printf("FAIL a truncated buffer was not rejected\n");
+        return 1;
+    }
+    std::printf("truncated buffers: rejected\n");
+
+    if (in_place && !load_with_default_params(opt, model, size))
+    {
+        std::printf("FAIL default parameters with zero copy\n");
+        return 1;
+    }
 
     result zero_copy;
-    if (!run(opt, model, size, true, zero_copy)) return 1;
+    if (!run(opt, model, size, true, zero_copy, /*duplicate=*/true)) return 1;
 
     result copied;
     if (!run(opt, model, size, false, copied)) return 1;

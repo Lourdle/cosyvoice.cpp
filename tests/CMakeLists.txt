@@ -34,6 +34,9 @@ add_executable(test-memory-zerocopy memory-zerocopy.cpp)
 target_link_libraries(test-memory-zerocopy PRIVATE cosyvoice common tools_common ggml)
 target_include_directories(test-memory-zerocopy PRIVATE ../include)
 
+add_executable(test-gguf-parser gguf-parser.cpp)
+target_link_libraries(test-gguf-parser PRIVATE common tools_common ggml)
+
 add_executable(test-memory-pool memory-pool.cpp)
 target_link_libraries(test-memory-pool PRIVATE cosyvoice common tools_common ggml)
 target_include_directories(test-memory-pool PRIVATE ../include)
