@@ -203,23 +203,6 @@ static void load_adaln_linear(gguf_loader& loader, std::string_view prefix, Line
     loader.register_derived_tensor(prefix, "bias", &linear.bias, { n, 1, 1, 1 }, std::move(data));
 }
 
-constexpr uint32_t GGML_TENSOR_FLAG_NEED_EPS_ADJUST = 28u << 0;
-
-static inline void set_tensor_eps(ggml_tensor* tensor, float eps)
-{
-    GGML_ASSERT(tensor && tensor->type == GGML_TYPE_F32);
-
-    tensor->flags |= GGML_TENSOR_FLAG_NEED_EPS_ADJUST;
-    *reinterpret_cast<float*>(tensor->op_params) = eps;
-}
-
-static inline float get_tensor_eps(const ggml_tensor* tensor)
-{
-    return (tensor->flags & GGML_TENSOR_FLAG_NEED_EPS_ADJUST)
-        ? *reinterpret_cast<const float*>(tensor->op_params)
-        : 0.0f;
-}
-
 static bool is_under_prefix(std::string_view name, std::string_view prefix)
 {
     return name == prefix ||
@@ -262,7 +245,6 @@ static bool can_fuse_weight_group(std::span<ggml_tensor*> weights, bool require_
         if (require_same_rows && weight->ne[1] != first->ne[1])
             return false;
         if (!ggml_is_contiguous(weight)
-            || get_tensor_eps(weight) != 0.f
             || weight->nb[1] != row_size
             || ggml_nbytes(weight) != row_size * static_cast<size_t>(weight->ne[1]))
             return false;
@@ -481,24 +463,29 @@ void SourceModuleHnNSF::OnLoad(gguf_loader& loader, std::string_view prefix)
 
 void Snake::OnLoad(gguf_loader& loader, std::string_view prefix)
 {
-    LOAD_TENSOR(alpha);
+    // alpha is clamped against division by zero at load time, so the graph can use a
+    // plain reciprocal. Both the clamped alpha and its inverse are derived copies: the
+    // source tensor may live in the read-only file mapping, and the upload path then
+    // does not need a special epsilon adjustment.
+    auto* source = loader.get_gguf_tensor(prefix, "alpha");
+    GGML_ASSERT(source->type == GGML_TYPE_F32);
 
-    set_tensor_eps(alpha, 1e-6f);
-
-    const auto eps = get_tensor_eps(alpha);
-    const auto* data = static_cast<const float*>(ggml_get_data(alpha));
-    const auto count = static_cast<size_t>(ggml_nelements(alpha));
+    const auto* data = static_cast<const float*>(ggml_get_data(source));
+    const auto count = static_cast<size_t>(ggml_nelements(source));
     const std::array<int64_t, GGML_MAX_DIMS> inv_ne = { 1, static_cast<int64_t>(count), 1, 1 };
-    std::vector<float> inv_alpha_data;
-    inv_alpha_data.resize(count);
+
+    std::array<int64_t, GGML_MAX_DIMS> alpha_ne{};
+    std::copy_n(source->ne, GGML_MAX_DIMS, alpha_ne.begin());
+
+    std::vector<float> alpha_data(count);
+    std::vector<float> inv_alpha_data(count);
     for (size_t i = 0; i != count; ++i)
     {
-        float a = data[i];
-        if (eps != 0.f && std::abs(a) < eps)
-            a = eps;
-        inv_alpha_data[i] = 1.0f / a;
+        alpha_data[i] = std::abs(data[i]) < no_div_by_zero ? no_div_by_zero : data[i];
+        inv_alpha_data[i] = 1.0f / alpha_data[i];
     }
 
+    loader.register_derived_tensor(prefix, "alpha", &alpha, alpha_ne, std::move(alpha_data), true);
     loader.register_derived_tensor(prefix, "inv_alpha", &inv_alpha, inv_ne, std::move(inv_alpha_data));
 }
 
@@ -1322,10 +1309,6 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     // used in place: the host buffer below wraps the mapping and tensors point into it
     // without an upload. Only the CPU device advertises buffer_from_host_ptr; GPUs and
     // caller-owned buffers keep using the copy path.
-    auto mmap_zero_copy = [&](const ggml_tensor* tensor)
-    {
-        return shared->mmap && get_tensor_eps(tensor) == 0.f;
-    };
 
     if (shared->mmap)
     {
@@ -1366,7 +1349,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     for (const auto& [name, tensor] : tensors)
         if (tensor != &llm.embed_tokens_weight
             && tensor != &llm.speech_embedding_weight
-            && !mmap_zero_copy(*tensor))
+            && !shared->mmap)
             mem_size += get_aligned_size(ggml_backend_buft_get_alloc_size(buft, *tensor), alignment);
     for (const auto& derived : loader.derived_tensors)
         mem_size += get_aligned_size(query_alloc_size(derived.type, derived.ne), alignment);
@@ -1467,32 +1450,6 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     {
         ggml_backend_tensor_set_async(backend, tensor, data, offset, size);
     };
-    auto set_tensor_with_eps = [&](ggml_tensor* dest, const ggml_tensor* source, size_t offset)
-    {
-        const auto tensor_size = ggml_nbytes(source);
-        const auto eps = get_tensor_eps(source);
-        if (eps == 0.f)
-        {
-            set_tensor(dest, ggml_get_data(source), tensor_size, offset);
-            return;
-        }
-
-        auto data = reinterpret_cast<const float*>(ggml_get_data(source));
-        const auto nelements = ggml_nelements(source);
-        std::unique_ptr<float[]> buffer;
-        for (int64_t i = 0; i != nelements; ++i)
-            if (std::abs(data[i]) < eps)
-            {
-                if (!buffer)
-                {
-                    buffer.reset(new float[nelements]);
-                    memcpy(buffer.get(), data, sizeof(float) * nelements);
-                }
-
-                buffer[i] = eps;
-            }
-        set_tensor(dest, buffer ? buffer.get() : data, tensor_size, offset);
-    };
     auto set_cpu_tensor = [&](ggml_tensor* tensor, const void* data, size_t size)
     {
         ggml_backend_tensor_set(tensor, data, 0, size);
@@ -1518,12 +1475,12 @@ void cosyvoice_model_3::load(gguf_loader& loader)
                 set_cpu_tensor(new_tensor, ggml_get_data(*tensor), tensor_size);
             }
         }
-        else if (mmap_zero_copy(*tensor))
+        else if (shared->mmap)
             ggml_backend_tensor_alloc(shared->mmap_buffer.get(), new_tensor, ggml_get_data(*tensor));
         else
         {
             alloc_device_tensor(new_tensor);
-            set_tensor_with_eps(new_tensor, *tensor, 0);
+            set_tensor(new_tensor, ggml_get_data(*tensor), tensor_size);
         }
 
         *tensor = new_tensor;
