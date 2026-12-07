@@ -30,6 +30,7 @@ struct gguf_kv_entry {
 
 struct gguf_tensor_info {
     ggml_tensor t;
+    size_t nbytes = 0; // tensor bytes, checked against overflow during parse
     uint64_t offset;
 };
 

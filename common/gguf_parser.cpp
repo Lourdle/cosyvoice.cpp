@@ -18,6 +18,13 @@ static constexpr size_t pad(size_t n, size_t alignment)
     return (n + alignment - 1) & ~(alignment - 1);
 }
 
+static inline bool checked_mul(size_t a, size_t b, size_t& out)
+{
+    if (a != 0 && b > SIZE_MAX / a) return false;
+    out = a * b;
+    return true;
+}
+
 static constexpr size_t gguf_type_size(gguf_type type)
 {
     switch (type) {
@@ -312,15 +319,18 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
                 }
             }
 
-            // Overflow check
-            if (ti.t.ne[0] > 0)
-                if (INT64_MAX / ti.t.ne[0] <= ti.t.ne[1] ||
-                    (ti.t.ne[2] > 0 && INT64_MAX / (ti.t.ne[0] * ti.t.ne[1]) <= ti.t.ne[2]) ||
-                    (ti.t.ne[3] > 0 && INT64_MAX / (ti.t.ne[0] * ti.t.ne[1] * ti.t.ne[2]) <= ti.t.ne[3]))
+            // ggml_new_tensor rejects element counts that do not fit in int64.
+            int64_t nelements = ti.t.ne[0];
+            for (int j = 1; j < GGML_MAX_DIMS; ++j)
+            {
+                if (ti.t.ne[j] <= 1) continue;
+                if (INT64_MAX / ti.t.ne[j] <= nelements)
                 {
-                    LOG_ERROR("overflow in tensor '{}'", ti.t.name);
+                    LOG_ERROR("tensor '{}' element count overflows", ti.t.name);
                     return false;
                 }
+                nelements *= ti.t.ne[j];
+            }
         }
 
         // Type
@@ -335,15 +345,23 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
             }
             size_t type_size = ggml_type_size(ttype);
             int64_t blck_size = ggml_blck_size(ttype);
-            if (blck_size == 0 || ti.t.ne[0] % blck_size != 0)
+            if (blck_size <= 0 || ti.t.ne[0] % blck_size != 0)
             {
                 LOG_ERROR("tensor '{}' row size not divisible by block size", ti.t.name);
                 return false;
             }
             ti.t.nb[0] = type_size;
-            ti.t.nb[1] = static_cast<size_t>(ti.t.ne[0] / blck_size) * type_size;
+            if (!checked_mul(static_cast<size_t>(ti.t.ne[0] / blck_size), type_size, ti.t.nb[1]))
+            {
+                LOG_ERROR("tensor '{}' row size overflows", ti.t.name);
+                return false;
+            }
             for (int j = 2; j < GGML_MAX_DIMS; ++j) {
-                ti.t.nb[j] = ti.t.nb[j - 1] * static_cast<size_t>(ti.t.ne[j - 1]);
+                if (!checked_mul(ti.t.nb[j - 1], static_cast<size_t>(ti.t.ne[j - 1]), ti.t.nb[j]))
+                {
+                    LOG_ERROR("tensor '{}' stride overflows", ti.t.name);
+                    return false;
+                }
             }
         }
 
@@ -382,6 +400,7 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
 
     // Validate offsets and compute data size
     {
+        const size_t data_bytes = size - data_start;
         size_t expected_offset = 0;
         for (size_t i = 0; i < info.size(); ++i)
         {
@@ -391,8 +410,29 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
                     info[i].t.name, info[i].offset, expected_offset);
                 return false;
             }
-            size_t tensor_bytes = ggml_nbytes(&info[i].t);
-            expected_offset += pad(tensor_bytes, alignment);
+            size_t tensor_bytes = 0;
+            if (!checked_mul(info[i].t.nb[1], static_cast<size_t>(info[i].t.ne[1]), tensor_bytes)
+                || !checked_mul(tensor_bytes, static_cast<size_t>(info[i].t.ne[2]), tensor_bytes)
+                || !checked_mul(tensor_bytes, static_cast<size_t>(info[i].t.ne[3]), tensor_bytes))
+            {
+                LOG_ERROR("tensor '{}' byte size overflows", info[i].t.name);
+                return false;
+            }
+            info[i].nbytes = tensor_bytes;
+            if (expected_offset > data_bytes || tensor_bytes > data_bytes - expected_offset)
+            {
+                const size_t remaining = expected_offset <= data_bytes ? data_bytes - expected_offset : 0;
+                LOG_ERROR("tensor '{}' needs {} bytes at offset {} but only {} bytes remain",
+                    info[i].t.name, tensor_bytes, expected_offset, remaining);
+                return false;
+            }
+            const size_t aligned_bytes = pad(tensor_bytes, alignment);
+            if (aligned_bytes < tensor_bytes || expected_offset > SIZE_MAX - aligned_bytes)
+            {
+                LOG_ERROR("tensor '{}' data size overflows", info[i].t.name);
+                return false;
+            }
+            expected_offset += aligned_bytes;
         }
     }
 
