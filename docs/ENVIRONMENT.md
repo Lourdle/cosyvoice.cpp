@@ -6,7 +6,7 @@ The runtime library (`cosyvoice`) and its tools read a small set of environment 
 |---|---|---|
 | `COSYVOICE_SIMD_LEVEL` | Library load | Cap the CPU DSP SIMD dispatch tier (x86-64 only) |
 | `COSYVOICE_MAX_WEIGHT_BUFFER_SIZE` | Model load | Override the largest per-buffer weight allocation, in bytes |
-| `COSYVOICE_NO_MMAP_ZEROCOPY` | Model load | Disable using weights zero-copy from the file mapping (CPU backends) |
+| `COSYVOICE_NO_MMAP_ZEROCOPY` | Model load | Disable zero-copy host weights (file mapping or `zero_copy` memory buffer, CPU backends) |
 | `COSYVOICE_LLM_WEIGHT_FUSION` | Model load | Fuse compatible LLM q/k/v and gate/up weights into larger matrices (0 disables) |
 | `COSYVOICE_DIT_WEIGHT_FUSION` | Model load | Fuse compatible DiT attention q/k/v weights into larger matrices (0 disables) |
 | `COSYVOICE_LOG_VERBOSE` | Logging | Print INFO/DEBUG log output in Release builds |

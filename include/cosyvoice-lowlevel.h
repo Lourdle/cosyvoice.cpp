@@ -104,7 +104,8 @@ COSYVOICE_API void cosyvoice_log_callback_default(enum ggml_log_level level, con
 /**
  * @brief Load a model context from a file with explicit backend and threading.
  * @note `backend == NULL` selects the default backend.
- * @note If `backend != NULL`, backend ownership is transferred to the created context and released by `cosyvoice_free()`.
+ * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
+ *       releases it, on failure the loader frees it before returning `NULL`.
  * @note Set `n_threads` to 0 to use hardware concurrency when available.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
@@ -117,13 +118,14 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
 /**
  * @brief Load a model context from memory with explicit backend and threading.
  * @note `backend == NULL` selects the default backend.
- * @note If `backend != NULL`, backend ownership is transferred to the created context and released by `cosyvoice_free()`.
+ * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
+ *       releases it, on failure the loader frees it before returning `NULL`.
  * @note Set `n_threads` to 0 to use hardware concurrency when available.
  * @note With `zero_copy == false`, the data buffer is no longer needed after loading and can be freed by the caller.
  * @note With `zero_copy == true`, a CPU backend that supports `buffer_from_host_ptr` points the weight tensors
- *       into `data` instead of copying them; the buffer needs no alignment. It must stay valid and unchanged
- *       until `cosyvoice_free()` (including any context created by `cosyvoice_duplicate_context()`);
- *       other backends fall back to copying.
+ *       into `data` instead of copying them; the buffer needs no alignment (up to 31 leading bytes are skipped).
+ *       It must stay valid and unchanged until `cosyvoice_free()` (including any context created by
+ *       `cosyvoice_duplicate_context()`); other backends fall back to copying.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
     const void*                       data,

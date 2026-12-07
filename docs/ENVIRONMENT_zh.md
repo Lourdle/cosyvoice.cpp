@@ -6,7 +6,7 @@
 |---|---|---|
 | `COSYVOICE_SIMD_LEVEL` | 库加载时 | CPU DSP SIMD 分派层级封顶（仅 x86-64） |
 | `COSYVOICE_MAX_WEIGHT_BUFFER_SIZE` | 模型加载时 | 覆盖单块权重缓冲的最大分配字节数 |
-| `COSYVOICE_NO_MMAP_ZEROCOPY` | 模型加载时 | 关闭从文件映射直接使用权重（CPU 后端） |
+| `COSYVOICE_NO_MMAP_ZEROCOPY` | 模型加载时 | 关闭主机内存零拷贝权重（文件映射或 `zero_copy` 内存缓冲区，CPU 后端） |
 | `COSYVOICE_LLM_WEIGHT_FUSION` | 模型加载时 | 融合兼容的 LLM q/k/v 与 gate/up 权重为更大矩阵（0 关闭） |
 | `COSYVOICE_DIT_WEIGHT_FUSION` | 模型加载时 | 融合兼容的 DiT attention q/k/v 权重为更大矩阵（0 关闭） |
 | `COSYVOICE_LOG_VERBOSE` | 日志 | 在 Release 构建中输出 INFO/DEBUG 日志 |

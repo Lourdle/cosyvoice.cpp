@@ -25,7 +25,8 @@ extern "C" {
 /**
  * @brief Load a model context with explicit backend, threading, and legacy context parameters.
  * @note `backend == NULL` selects the default backend.
- * @note If `backend != NULL`, backend ownership is transferred to the created context and released by `cosyvoice_free()`.
+ * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
+ *       releases it, on failure the loader frees it before returning `NULL`.
  * @note Set `n_threads` to 0 to use hardware concurrency when available.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_ext(
@@ -86,7 +87,8 @@ extern "C" {
 /**
  * @brief Load a model context from memory with explicit backend, threading, and legacy context parameters.
  * @note `backend == NULL` selects the default backend.
- * @note If `backend != NULL`, backend ownership is transferred to the created context and released by `cosyvoice_free()`.
+ * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
+ *       releases it, on failure the loader frees it before returning `NULL`.
  * @note Set `n_threads` to 0 to use hardware concurrency when available.
  * @note After loading, the data buffer is no longer needed and can be freed by the caller.
  */

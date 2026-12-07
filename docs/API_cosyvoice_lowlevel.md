@@ -191,7 +191,7 @@ Loads a model context from a GGUF file with explicit backend and threading param
 
 - `filename`: Model path.
 - `params`: Model parameters. `NULL` uses defaults.
-- `backend`: Optional backend handle. If non-null, ownership is transferred to the created context.
+- `backend`: Optional backend handle. If non-null, ownership is transferred to the library; on failure the loader frees it.
 - `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
 
 ### Returns
@@ -223,7 +223,7 @@ Loads a model context from an in-memory GGUF buffer using flat model parameters.
 - `size`: Size of the model data in bytes.
 - `zero_copy`: When true, use the buffer in place instead of copying the weights (see Remarks).
 - `params`: Model parameters. `NULL` uses defaults.
-- `backend`: Optional backend handle. If non-null, ownership is transferred to the created context.
+- `backend`: Optional backend handle. If non-null, ownership is transferred to the library; on failure the loader frees it.
 - `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
 
 ### Returns
@@ -234,7 +234,7 @@ Context handle on success; `NULL` on failure.
 
 With `zero_copy == false`, the data buffer is no longer needed after loading and can be freed by the caller.
 
-With `zero_copy == true`, a CPU backend that supports `buffer_from_host_ptr` points the weight tensors into `data` instead of copying them, so the buffer must stay valid and unchanged until the context is freed (including contexts created by `cosyvoice_duplicate_context()`). The buffer does not need to be aligned; the loader aligns the weight view internally and leaves at most `alignment - 1` leading bytes unused. Other backends, and runs with `COSYVOICE_NO_MMAP_ZEROCOPY` set, fall back to copying and keep the non-zero-copy lifetime rule. Weight fusion is disabled for in-place loads because the fused matrices must be built in new tensors.
+With `zero_copy == true`, a CPU backend that supports `buffer_from_host_ptr` points the weight tensors into `data` instead of copying them, so the buffer must stay valid and unchanged until the context is freed (including contexts created by `cosyvoice_duplicate_context()`). The buffer does not need to be aligned; the loader aligns the weight view internally and leaves at most 31 leading bytes unused (weight tensors are 32-byte aligned on the CPU backend). Other backends, and runs with `COSYVOICE_NO_MMAP_ZEROCOPY` set, fall back to copying and keep the non-zero-copy lifetime rule. Weight fusion is disabled for in-place loads because the fused matrices must be built in new tensors.
 
 ## cosyvoice_load_from_file_ext
 
@@ -262,7 +262,7 @@ Loads model context with explicit backend and threading parameters.
 
 - `filename`: Model path.
 - `params`: Context parameters. When `params_version` selects an extended layout, pass a pointer to the embedded `base_params` member (it is the first member, so the struct address works too).
-- `backend`: Optional backend handle. If non-null, ownership is transferred to the created context.
+- `backend`: Optional backend handle. If non-null, ownership is transferred to the library; on failure the loader frees it.
 - `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
 - `params_version`: Context-parameters version. `COSYVOICE_CONTEXT_PARAMS_VERSION` (`0`) — `cosyvoice_context_params_t`; `COSYVOICE_CONTEXT_PARAMS_V2_VERSION` (`1`) — `cosyvoice_context_params_v2_t`; `COSYVOICE_CONTEXT_PARAMS_V3_VERSION` (`2`) — `cosyvoice_context_params_v3_t`; `COSYVOICE_CONTEXT_PARAMS_V4_VERSION` (`3`) — `cosyvoice_context_params_v4_t`.
 
@@ -274,7 +274,7 @@ Context handle on success; `NULL` on failure.
 
 - This API is available in both shared and static GGML builds.
 - `backend == NULL` means auto-select backend.
-- If `backend != NULL`, ownership is transferred to the created context and released by `cosyvoice_free()`.
+- If `backend != NULL`, ownership is transferred to the library: the created context releases it in `cosyvoice_free()`, or the loader frees it before returning `NULL` on failure.
 - In C++, a template overload of this function (4 arguments, no `params_version`) deduces the version from the static type of `params` — it accepts `cosyvoice_context_params_t`, `..._v2_t`, `..._v3_t`, `..._v4_t`, and the flat C++ variants `..._v2_cpp` / `..._v3_cpp` / `..._v4_cpp`.
 
 ## cosyvoice_load_ext
@@ -305,7 +305,7 @@ Loads a model context from a memory buffer with explicit backend, threading, and
 - `data`: Pointer to the model GGUF data in memory.
 - `size`: Size of the model data in bytes.
 - `params`: Context parameters.
-- `backend`: Optional backend handle. If non-null, ownership is transferred to the created context.
+- `backend`: Optional backend handle. If non-null, ownership is transferred to the library; on failure the loader frees it.
 - `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
 - `params_version`: Context parameters version. `COSYVOICE_CONTEXT_PARAMS_VERSION` (`0`) for `cosyvoice_context_params_t`, `COSYVOICE_CONTEXT_PARAMS_V2_VERSION` (`1`) for `cosyvoice_context_params_v2_t`, `COSYVOICE_CONTEXT_PARAMS_V3_VERSION` (`2`) for `cosyvoice_context_params_v3_t`, `COSYVOICE_CONTEXT_PARAMS_V4_VERSION` (`3`) for `cosyvoice_context_params_v4_t` (pass the embedded base pointer).
 
@@ -316,7 +316,7 @@ Context handle on success; `NULL` on failure.
 ### Remarks
 
 - `backend == NULL` selects the default backend.
-- If `backend != NULL`, backend ownership is transferred to the created context and released by `cosyvoice_free()`.
+- If `backend != NULL`, backend ownership is transferred to the library: the created context releases it in `cosyvoice_free()`, or the loader frees it before returning `NULL` on failure.
 - After loading, the data buffer is no longer needed and can be freed by the caller.
 - When `n_threads` is `0`, the library uses hardware concurrency divided by the number of workers.
 

@@ -191,7 +191,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
 
 - `filename`：模型文件路径。
 - `params`：模型参数。传 `NULL` 使用默认参数。
-- `backend`：可选后端句柄。
+- `backend`：可选后端句柄。非 `NULL` 时所有权转移给库；加载失败时由加载器释放。
 - `n_threads`：CPU 线程数；传 `0` 时在可用情况下使用硬件并发数。
 
 ### 返回值
@@ -223,7 +223,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
 - `size`：数据字节大小。
 - `zero_copy`：为 `true` 时原地使用缓冲区而不是拷贝权重（见备注）。
 - `params`：模型参数。传 `NULL` 使用默认参数。
-- `backend`：可选后端句柄。
+- `backend`：可选后端句柄。非 `NULL` 时所有权转移给库；加载失败时由加载器释放。
 - `n_threads`：CPU 线程数；传 `0` 时自动使用硬件并发数。
 
 ### 返回值
@@ -234,7 +234,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
 
 `zero_copy == false` 时，加载完成后数据缓冲区即可由调用方释放。
 
-`zero_copy == true` 时，若 CPU 后端支持 `buffer_from_host_ptr`，权重张量直接指向 `data` 而不拷贝，因此该缓冲区必须保持有效且不被写入，直到上下文释放（包括 `cosyvoice_duplicate_context()` 创建的副本）。缓冲区不需要对齐；加载器会在内部对齐权重视图，最多不使用开头 `alignment - 1` 个字节。其他后端、以及设置了 `COSYVOICE_NO_MMAP_ZEROCOPY` 的运行会回退到拷贝路径，仍适用非零拷贝的生命周期规则。原地加载时权重融合会被禁用，因为融合矩阵必须构建在新张量中。
+`zero_copy == true` 时，若 CPU 后端支持 `buffer_from_host_ptr`，权重张量直接指向 `data` 而不拷贝，因此该缓冲区必须保持有效且不被写入，直到上下文释放（包括 `cosyvoice_duplicate_context()` 创建的副本）。缓冲区不需要对齐；加载器会在内部对齐权重视图，最多不使用开头 31 个字节（CPU 后端的权重张量按 32 字节对齐）。其他后端、以及设置了 `COSYVOICE_NO_MMAP_ZEROCOPY` 的运行会回退到拷贝路径，仍适用非零拷贝的生命周期规则。原地加载时权重融合会被禁用，因为融合矩阵必须构建在新张量中。
 
 ## cosyvoice_load_from_file_ext
 
@@ -262,7 +262,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_ext(
 
 - `filename`：模型文件路径。
 - `params`：上下文参数。当 `params_version` 选择扩展布局时，传入其内嵌 `base_params` 成员的指针（`base_params` 是首成员，直接传整个结构体的地址也可）。
-- `backend`：可选后端句柄。
+- `backend`：可选后端句柄。非 `NULL` 时所有权转移给库；加载失败时由加载器释放。
 - `n_threads`：CPU 线程数；传 `0` 时在可用情况下使用硬件并发数。
 - `params_version`：上下文参数版本。`COSYVOICE_CONTEXT_PARAMS_VERSION`（`0`）对应 `cosyvoice_context_params_t`；`COSYVOICE_CONTEXT_PARAMS_V2_VERSION`（`1`）对应 `cosyvoice_context_params_v2_t`；`COSYVOICE_CONTEXT_PARAMS_V3_VERSION`（`2`）对应 `cosyvoice_context_params_v3_t`；`COSYVOICE_CONTEXT_PARAMS_V4_VERSION`（`3`）对应 `cosyvoice_context_params_v4_t`。
 
@@ -274,7 +274,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_ext(
 
 - 该接口在 GGML 动态库与静态库构建下都可用。
 - `backend == NULL` 表示自动选择后端。
-- 如果 `backend != NULL`，其所有权会转移给创建出的上下文，并在 `cosyvoice_free()` 时自动释放。
+- 如果 `backend != NULL`，其所有权会转移给库：加载成功时由上下文在 `cosyvoice_free()` 时释放，加载失败时由加载器在返回 `NULL` 前释放。
 - C++ 下本函数另有模板重载（4 个参数，不传 `params_version`），按 `params` 的静态类型自动推导版本——接受 `cosyvoice_context_params_t`、`..._v2_t`、`..._v3_t`、`..._v4_t` 及扁平的 C++ 变体 `..._v2_cpp` / `..._v3_cpp` / `..._v4_cpp`。
 
 ## cosyvoice_load_ext
@@ -305,7 +305,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_ext(
 - `data`：内存中的模型 GGUF 数据指针。
 - `size`：数据字节大小。
 - `params`：上下文参数。
-- `backend`：可选后端句柄。
+- `backend`：可选后端句柄。非 `NULL` 时所有权转移给库；加载失败时由加载器释放。
 - `n_threads`：CPU 线程数；传 `0` 时自动使用硬件并发数。
 - `params_version`：上下文参数版本。`COSYVOICE_CONTEXT_PARAMS_VERSION`（`0`）对应 `cosyvoice_context_params_t`，`COSYVOICE_CONTEXT_PARAMS_V2_VERSION`（`1`）对应 `cosyvoice_context_params_v2_t`，`COSYVOICE_CONTEXT_PARAMS_V3_VERSION`（`2`）对应 `cosyvoice_context_params_v3_t`，`COSYVOICE_CONTEXT_PARAMS_V4_VERSION`（`3`）对应 `cosyvoice_context_params_v4_t`（传内嵌 base 指针）。
 
@@ -316,7 +316,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_ext(
 ### 备注
 
 - `backend == NULL` 表示自动选择后端。
-- 如果 `backend != NULL`，其所有权会转移给创建出的上下文，并在 `cosyvoice_free()` 时自动释放。
+- 如果 `backend != NULL`，其所有权会转移给库：加载成功时由上下文在 `cosyvoice_free()` 时释放，加载失败时由加载器在返回 `NULL` 前释放。
 - 加载完成后，数据缓冲区可由调用方释放。
 - `n_threads` 传 `0` 时，线程数会根据 worker 数量自动分配。
 
