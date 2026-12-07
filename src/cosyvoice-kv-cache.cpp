@@ -1,4 +1,4 @@
-#include "cosyvoice-model.h"
+﻿#include "cosyvoice-model.h"
 #include "cosyvoice-kv-cache.h"
 
 #include <ggml-backend.h>
@@ -326,19 +326,33 @@ void cosyvoice_kv_cache::update_cache(ggml_context* ctx0, ggml_cgraph* gf, ggml_
 
     auto& layer = kv_cache_layers[cur_slot_idx * layers + layer_idx];
 
-    k = ggml_reshape_3d(ctx0, k, k->ne[0] * num_heads, k->ne[2], k->ne[3]);
+    auto flatten_head_dims = [&](ggml_tensor* x)
+    {
+        // Fold the head dimension into the row axis while keeping the sequence
+        // and batch axes. The row stride can span a fused projection, so use a
+        // view instead of a reshape; that is only exact when dim0 and dim1 are
+        // adjacent, which is what head_view leaves behind.
+        GGML_ASSERT(x->nb[1] == (size_t)x->ne[0] * x->nb[0]);
+        return ggml_view_3d(ctx0, x, x->ne[0] * x->ne[1], x->ne[2], x->ne[3],
+            x->nb[2], x->nb[3], 0);
+    };
+
+    k = flatten_head_dims(k);
     layer.k_view = ggml_set_rows(ctx0, layer.k, k, position_ids);
     layer.k_view = ggml_view_4d(ctx0, layer.k_view, k->ne[0] / num_heads, num_heads, cur_len + position_ids->ne[0], k->ne[2], layer.k_view->nb[1] / num_heads, layer.k_view->nb[1], layer.k_view->nb[2], 0);
     layer.k_view = ggml_permute(ctx0, layer.k_view, 0, 2, 1, 3);
     if (fattn)
     {
-        v = ggml_reshape_3d(ctx0, v, v->ne[0] * num_heads, v->ne[2], v->ne[3]);
+        v = flatten_head_dims(v);
         layer.v_view = ggml_set_rows(ctx0, layer.v, v, position_ids);
         layer.v_view = ggml_view_4d(ctx0, layer.v_view, v->ne[0] / num_heads, num_heads, cur_len + position_ids->ne[0], v->ne[2], layer.v_view->nb[1] / num_heads, layer.v_view->nb[1], layer.v_view->nb[2], 0);
         layer.v_view = ggml_permute(ctx0, layer.v_view, 0, 2, 1, 3);
     }
     else
     {
+        if (!ggml_is_contiguous(v))
+            v = ggml_cont(ctx0, v);
+
         const auto head_dim = v->ne[0];
         const auto seq_len  = v->ne[2];
         const auto n_batch  = v->ne[3];

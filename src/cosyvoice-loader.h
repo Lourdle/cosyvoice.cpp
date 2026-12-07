@@ -1,7 +1,9 @@
 ﻿#pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 #include <vector>
 #include <utility>
@@ -82,8 +84,10 @@ struct gguf_loader : gguf_metadata_loader
     {
         string name;
         ggml_tensor** dest;
-        std::array<int64_t, GGML_MAX_DIMS> ne;
-        std::vector<float> data;
+        ggml_type type = GGML_TYPE_F32;
+        bool is_parameter = false;
+        std::array<int64_t, GGML_MAX_DIMS> ne{};
+        std::vector<uint8_t> data;
     };
 
     ggml_context* ggml_ctx = nullptr;
@@ -126,12 +130,60 @@ struct gguf_loader : gguf_metadata_loader
         std::string_view prefix,
         std::string_view name,
         ggml_tensor** dest,
+        ggml_type type,
         const std::array<int64_t, GGML_MAX_DIMS>& ne,
-        std::vector<float> data)
+        std::vector<uint8_t> data,
+        bool is_parameter = false)
     {
-        derived_tensors.push_back({combine_prefix(prefix, name), dest, ne, std::move(data)});
+        derived_tensors.push_back(derived_tensor{
+            .name = combine_prefix(prefix, name),
+            .dest = dest,
+            .type = type,
+            .is_parameter = is_parameter,
+            .ne = ne,
+            .data = std::move(data)});
     }
+
+    void register_derived_tensor(
+        std::string_view prefix,
+        std::string_view name,
+        ggml_tensor** dest,
+        const std::array<int64_t, GGML_MAX_DIMS>& ne,
+        std::vector<float> data,
+        bool is_parameter = false)
+    {
+        std::vector<uint8_t> bytes(data.size() * sizeof(float));
+        if (!bytes.empty())
+            std::memcpy(bytes.data(), data.data(), bytes.size());
+
+        register_derived_tensor(prefix, name, dest, GGML_TYPE_F32, ne, std::move(bytes), is_parameter);
+    }
+
+    void set_info(int64_t key, intptr_t value)
+    {
+        for (auto& entry : info)
+        {
+            if (entry.first == key)
+            {
+                entry.second = value;
+                return;
+            }
+        }
+
+        info.emplace_back(key, value);
+    }
+
+    intptr_t get_info(int64_t key, intptr_t fallback = 0) const
+    {
+        for (const auto& entry : info)
+            if (entry.first == key)
+                return entry.second;
+        return fallback;
+    }
+
+    void unregister_module(std::string_view prefix);
 
     vector<std::pair<string, ggml_tensor**>> tensors;
     vector<derived_tensor> derived_tensors;
+    vector<std::pair<int64_t, intptr_t>> info;
 };

@@ -216,6 +216,8 @@ bool cosyvoice_init_default_model_params(cosyvoice_model_params_t* params, size_
     defaults.flow_use_flash_attn = true;
     defaults.llm_kv_cache_type = COSYVOICE_KV_CACHE_TYPE_Q8_0;
     defaults.llm_allow_kv_cache_fallback = true;
+    defaults.llm_weight_fusion = true;
+    defaults.dit_weight_fusion = true;
     defaults.inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;
     defaults.n_batch = 256;
     defaults.n_max_seq = COSYVOICE_DEFAULT_LLM_MAX_SEQ_LEN;

@@ -45,6 +45,68 @@ static ggml_tensor* view_tensor(ggml_context* ctx, ggml_tensor* tensor, ggml_ten
     return view;
 }
 
+// A view offset counts from the logical start of its immediate source, and ggml
+// folds in the source's own view offset when the source is itself a view, so a
+// nested slice must never add the parent offset a second time. It also only
+// bounds-checks a view against the base tensor, so every slice verifies its row
+// range here: one row too far silently reads the neighbouring projection.
+static ggml_tensor* fused_weight_view(ggml_context* ctx, ggml_tensor* weight, int64_t rows, int64_t row_offset)
+{
+    GGML_ASSERT(row_offset >= 0 && rows > 0 && row_offset + rows <= weight->ne[1]);
+    const auto row_size = ggml_row_size(weight->type, weight->ne[0]);
+    return ggml_view_2d(ctx, weight, weight->ne[0], rows, weight->nb[1], row_size * row_offset);
+}
+
+static ggml_tensor* fused_bias_view(ggml_context* ctx, ggml_tensor* bias, int64_t rows, int64_t row_offset)
+{
+    if (!bias)
+        return nullptr;
+    GGML_ASSERT(row_offset >= 0 && rows > 0 && row_offset + rows <= bias->ne[0]);
+    return ggml_view_1d(ctx, bias, rows, bias->nb[0] * row_offset);
+}
+
+static ggml_tensor* build_weighted_projection(ggml_context* ctx, ggml_tensor* weight, ggml_tensor* bias, ggml_tensor* x)
+{
+    auto result = ggml_mul_mat(ctx, weight, x);
+    if (bias)
+        result = ggml_add(ctx, result, bias);
+    return result;
+}
+
+static ggml_tensor* fused_row_view(ggml_context* ctx, ggml_tensor* output, int64_t rows, int64_t row_offset)
+{
+    GGML_ASSERT(row_offset >= 0 && rows > 0 && row_offset + rows <= output->ne[0]);
+    return ggml_view_2d(ctx, output, rows, output->ne[1], output->nb[1], output->nb[0] * row_offset);
+}
+
+static ggml_tensor* fused_row_view_4d(ggml_context* ctx, ggml_tensor* output, int64_t rows, int64_t row_offset)
+{
+    GGML_ASSERT(row_offset >= 0 && rows > 0 && row_offset + rows <= output->ne[0]);
+    return ggml_view_4d(ctx, output, rows, output->ne[1], output->ne[2], output->ne[3],
+        output->nb[1], output->nb[2], output->nb[3], output->nb[0] * row_offset);
+}
+
+// DiT attention consumes 3D [hidden, seq, batch] tensors but RoPE needs the
+// sequence and batch axes folded into one. A fused projection output is a row
+// slice of a wider matrix, so fold it with a strided view instead of a reshape.
+// Folding with a single stride is only exact when the two axes are adjacent,
+// i.e. nb[2] == ne[1] * nb[1], which holds for a projection output and survives
+// a row slice because the slice keeps the wider row stride.
+static ggml_tensor* fold_seq_batch_view(ggml_context* ctx, ggml_tensor* x, int64_t seq_len)
+{
+    GGML_ASSERT(x->ne[3] == 1);
+    GGML_ASSERT(seq_len == x->ne[1] && x->nb[2] == (size_t)x->ne[1] * x->nb[1]);
+    return ggml_view_3d(ctx, x, x->ne[0], 1, seq_len * x->ne[2], x->nb[1], x->nb[1], 0);
+}
+
+static ggml_tensor* head_view_4d(ggml_context* ctx, ggml_tensor* x, int64_t head_dim, int64_t heads, int64_t seq_len, int64_t batch_size)
+{
+    GGML_ASSERT(head_dim * heads == x->ne[0] && head_dim * x->nb[0] <= x->nb[1]);
+    GGML_ASSERT(seq_len <= x->ne[1] && batch_size <= x->ne[2]);
+    return ggml_view_4d(ctx, x, head_dim, heads, seq_len, batch_size,
+        x->nb[0] * head_dim, x->nb[1], x->nb[2], 0);
+}
+
 static ggml_tensor* concat_tensors(ggml_context* ctx, ggml_tensor** tensors, size_t chunks, int dim, ggml_backend_op_capabilities capabilities)
 {
     GGML_ASSERT(chunks > 1);
@@ -321,40 +383,196 @@ std::array<ggml_tensor*, 5> AdaLayerNormZero::build_cgraph(ggml_context* ctx, gg
     return { x, gate_msa, shift_mlp, scale_mlp, gate_mlp };
 }
 
+std::array<ggml_tensor*, 3> Attention::build_qkv(ggml_context* ctx, ggml_tensor* x) const
+{
+    switch (qkv_layout)
+    {
+    case AttentionQkvLayout::qkv:
+    {
+        auto output = proj.qkv.to_qkv.build_cgraph(ctx, x);
+        return {
+            fused_row_view_4d(ctx, output, q_rows, 0),
+            fused_row_view_4d(ctx, output, k_rows, q_rows),
+            fused_row_view_4d(ctx, output, v_rows, q_rows + k_rows),
+        };
+    }
+    case AttentionQkvLayout::qk_v:
+    {
+        auto output = proj.qk_v.to_qk.build_cgraph(ctx, x);
+        return {
+            fused_row_view_4d(ctx, output, q_rows, 0),
+            fused_row_view_4d(ctx, output, k_rows, q_rows),
+            proj.qk_v.to_v.build_cgraph(ctx, x),
+        };
+    }
+    case AttentionQkvLayout::qv_k:
+    {
+        auto output = proj.qv_k.to_qv.build_cgraph(ctx, x);
+        return {
+            fused_row_view_4d(ctx, output, q_rows, 0),
+            proj.qv_k.to_k.build_cgraph(ctx, x),
+            fused_row_view_4d(ctx, output, v_rows, q_rows),
+        };
+    }
+    case AttentionQkvLayout::q_kv:
+    {
+        auto output = proj.q_kv.to_kv.build_cgraph(ctx, x);
+        return {
+            proj.q_kv.to_q.build_cgraph(ctx, x),
+            fused_row_view_4d(ctx, output, k_rows, 0),
+            fused_row_view_4d(ctx, output, v_rows, k_rows),
+        };
+    }
+    case AttentionQkvLayout::separate:
+    default:
+        return {
+            proj.separate.to_q.build_cgraph(ctx, x),
+            proj.separate.to_k.build_cgraph(ctx, x),
+            proj.separate.to_v.build_cgraph(ctx, x),
+        };
+    }
+}
+
+std::pair<ggml_tensor*, ggml_tensor*> Attention::build_kv(ggml_context* ctx, ggml_tensor* x) const
+{
+    switch (qkv_layout)
+    {
+    case AttentionQkvLayout::qkv:
+    {
+        const auto& fused = proj.qkv.to_qkv;
+        auto kv = build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, k_rows + v_rows, q_rows),
+            fused_bias_view(ctx, fused.bias, k_rows + v_rows, q_rows),
+            x);
+        return {
+            fused_row_view_4d(ctx, kv, k_rows, 0),
+            fused_row_view_4d(ctx, kv, v_rows, k_rows),
+        };
+    }
+    case AttentionQkvLayout::qk_v:
+    {
+        const auto& fused = proj.qk_v.to_qk;
+        auto k = build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, k_rows, q_rows),
+            fused_bias_view(ctx, fused.bias, k_rows, q_rows),
+            x);
+        return { k, proj.qk_v.to_v.build_cgraph(ctx, x) };
+    }
+    case AttentionQkvLayout::qv_k:
+    {
+        const auto& fused = proj.qv_k.to_qv;
+        auto v = build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, v_rows, q_rows),
+            fused_bias_view(ctx, fused.bias, v_rows, q_rows),
+            x);
+        return { proj.qv_k.to_k.build_cgraph(ctx, x), v };
+    }
+    case AttentionQkvLayout::q_kv:
+    {
+        auto output = proj.q_kv.to_kv.build_cgraph(ctx, x);
+        return {
+            fused_row_view_4d(ctx, output, k_rows, 0),
+            fused_row_view_4d(ctx, output, v_rows, k_rows),
+        };
+    }
+    case AttentionQkvLayout::separate:
+    default:
+        return {
+            proj.separate.to_k.build_cgraph(ctx, x),
+            proj.separate.to_v.build_cgraph(ctx, x),
+        };
+    }
+}
+
+ggml_tensor* Attention::build_q(ggml_context* ctx, ggml_tensor* x) const
+{
+    switch (qkv_layout)
+    {
+    case AttentionQkvLayout::qkv:
+    {
+        const auto& fused = proj.qkv.to_qkv;
+        return build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, q_rows, 0),
+            fused_bias_view(ctx, fused.bias, q_rows, 0),
+            x);
+    }
+    case AttentionQkvLayout::qk_v:
+    {
+        const auto& fused = proj.qk_v.to_qk;
+        return build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, q_rows, 0),
+            fused_bias_view(ctx, fused.bias, q_rows, 0),
+            x);
+    }
+    case AttentionQkvLayout::qv_k:
+    {
+        const auto& fused = proj.qv_k.to_qv;
+        return build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, q_rows, 0),
+            fused_bias_view(ctx, fused.bias, q_rows, 0),
+            x);
+    }
+    case AttentionQkvLayout::q_kv:
+        return proj.q_kv.to_q.build_cgraph(ctx, x);
+    case AttentionQkvLayout::separate:
+    default:
+        return proj.separate.to_q.build_cgraph(ctx, x);
+    }
+}
+
 ggml_tensor* Attention::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* position_ids, int64_t cut_len, cosyvoice_kv_cache* kv_cache, ggml_cgraph* gf, ggml_tensor* attn_mask, int layer_idx) const
 {
     const auto full_seq_len = position_ids->ne[0];
     const auto seq_len = full_seq_len - (cut_len > 0 ? cut_len : 0);
     const auto batch_size = x->ne[2];
 
-    auto key = to_k.build_cgraph(ctx, x);
-    auto value = to_v.build_cgraph(ctx, x);
-
     auto original_position_ids = position_ids;
     auto full_position_ids = position_ids;
+
+    ggml_tensor* query;
+    ggml_tensor* key;
+    ggml_tensor* value;
+
     if (cut_len > 0)
     {
+        auto kv = build_kv(ctx, x);
+        key = kv.first;
+        value = kv.second;
+
         x = ggml_view_3d(ctx, x, x->ne[0], x->ne[1] - cut_len, x->ne[2], x->nb[1], x->nb[2], x->nb[1] * cut_len);
         position_ids = ggml_view_2d(ctx, position_ids, position_ids->ne[0] - cut_len, position_ids->ne[1], position_ids->nb[1], position_ids->nb[0] * cut_len);
         position_ids = ggml_cont(ctx, position_ids);
+        query = build_q(ctx, x);
     }
-    auto query = to_q.build_cgraph(ctx, x);
+    else
+    {
+        auto qkv = build_qkv(ctx, x);
+        query = qkv[0];
+        key = qkv[1];
+        value = qkv[2];
+    }
 
     // Follow the original DiT implementation and apply RoPE before reshaping and
-    // permuting. The ggml RoPE op does not support 4D tensors yet, so reshape to
-    // 3D with an explicit single-head dimension first.
-    query = ggml_reshape_3d(ctx, query, query->ne[0], 1, seq_len * batch_size);
-    key = ggml_reshape_3d(ctx, key, key->ne[0], 1, full_seq_len * batch_size);
+    // permuting. The ggml RoPE op does not support 4D tensors yet, so fold the
+    // sequence and batch axes into one with a strided view.
+    const auto head_dim = static_cast<int>(key->ne[0] / heads);
+    query = fold_seq_batch_view(ctx, query, seq_len);
+    key = fold_seq_batch_view(ctx, key, full_seq_len);
     position_ids = ggml_reshape_1d(ctx, position_ids, seq_len * batch_size);
     full_position_ids = ggml_reshape_1d(ctx, full_position_ids, full_seq_len * batch_size);
 
-    const auto head_dim = static_cast<int>(key->ne[0] / heads);
     query = ggml_rope(ctx, query, position_ids, head_dim, GGML_ROPE_TYPE_NORMAL);
     key = ggml_rope(ctx, key, full_position_ids, head_dim, GGML_ROPE_TYPE_NORMAL);
 
     query = ggml_reshape_4d(ctx, query, head_dim, heads, seq_len, batch_size);
     key = ggml_reshape_4d(ctx, key, head_dim, heads, full_seq_len, batch_size);
-    value = ggml_reshape_4d(ctx, value, value->ne[0] / heads, heads, full_seq_len, batch_size);
+    value = head_view_4d(ctx, value, head_dim, heads, full_seq_len, batch_size);
 
     ggml_tensor* attn_output;
     query = ggml_permute(ctx, query, 0, 2, 1, 3);
@@ -855,12 +1073,164 @@ int CausalHiFTGenerator::overlap_length() const
     return std::max(c0 + cp + 1, stft_overlap);
 }
 
+std::array<ggml_tensor*, 3> Qwen2Attention::build_qkv(ggml_context* ctx, ggml_tensor* x) const
+{
+    switch (qkv_layout)
+    {
+    case AttentionQkvLayout::qkv:
+    {
+        auto output = proj.qkv.qkv_proj.build_cgraph(ctx, x);
+        return {
+            fused_row_view(ctx, output, q_rows, 0),
+            fused_row_view(ctx, output, k_rows, q_rows),
+            fused_row_view(ctx, output, v_rows, q_rows + k_rows),
+        };
+    }
+    case AttentionQkvLayout::qk_v:
+    {
+        auto output = proj.qk_v.qk_proj.build_cgraph(ctx, x);
+        return {
+            fused_row_view(ctx, output, q_rows, 0),
+            fused_row_view(ctx, output, k_rows, q_rows),
+            proj.qk_v.v_proj.build_cgraph(ctx, x),
+        };
+    }
+    case AttentionQkvLayout::qv_k:
+    {
+        auto output = proj.qv_k.qv_proj.build_cgraph(ctx, x);
+        return {
+            fused_row_view(ctx, output, q_rows, 0),
+            proj.qv_k.k_proj.build_cgraph(ctx, x),
+            fused_row_view(ctx, output, v_rows, q_rows),
+        };
+    }
+    case AttentionQkvLayout::q_kv:
+    {
+        auto output = proj.q_kv.kv_proj.build_cgraph(ctx, x);
+        return {
+            proj.q_kv.q_proj.build_cgraph(ctx, x),
+            fused_row_view(ctx, output, k_rows, 0),
+            fused_row_view(ctx, output, v_rows, k_rows),
+        };
+    }
+    case AttentionQkvLayout::separate:
+    default:
+        return {
+            proj.separate.q_proj.build_cgraph(ctx, x),
+            proj.separate.k_proj.build_cgraph(ctx, x),
+            proj.separate.v_proj.build_cgraph(ctx, x),
+        };
+    }
+}
+
+std::pair<ggml_tensor*, ggml_tensor*> Qwen2Attention::build_kv(ggml_context* ctx, ggml_tensor* x) const
+{
+    switch (qkv_layout)
+    {
+    case AttentionQkvLayout::qkv:
+    {
+        const auto& fused = proj.qkv.qkv_proj;
+        auto kv = build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, k_rows + v_rows, q_rows),
+            fused_bias_view(ctx, fused.bias, k_rows + v_rows, q_rows),
+            x);
+        return {
+            fused_row_view(ctx, kv, k_rows, 0),
+            fused_row_view(ctx, kv, v_rows, k_rows),
+        };
+    }
+    case AttentionQkvLayout::qk_v:
+    {
+        const auto& fused = proj.qk_v.qk_proj;
+        auto k = build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, k_rows, q_rows),
+            fused_bias_view(ctx, fused.bias, k_rows, q_rows),
+            x);
+        return { k, proj.qk_v.v_proj.build_cgraph(ctx, x) };
+    }
+    case AttentionQkvLayout::qv_k:
+    {
+        const auto& fused = proj.qv_k.qv_proj;
+        auto v = build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, v_rows, q_rows),
+            fused_bias_view(ctx, fused.bias, v_rows, q_rows),
+            x);
+        return { proj.qv_k.k_proj.build_cgraph(ctx, x), v };
+    }
+    case AttentionQkvLayout::q_kv:
+    {
+        auto output = proj.q_kv.kv_proj.build_cgraph(ctx, x);
+        return {
+            fused_row_view(ctx, output, k_rows, 0),
+            fused_row_view(ctx, output, v_rows, k_rows),
+        };
+    }
+    case AttentionQkvLayout::separate:
+    default:
+        return {
+            proj.separate.k_proj.build_cgraph(ctx, x),
+            proj.separate.v_proj.build_cgraph(ctx, x),
+        };
+    }
+}
+
+ggml_tensor* Qwen2Attention::build_q(ggml_context* ctx, ggml_tensor* x) const
+{
+    switch (qkv_layout)
+    {
+    case AttentionQkvLayout::qkv:
+    {
+        const auto& fused = proj.qkv.qkv_proj;
+        return build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, q_rows, 0),
+            fused_bias_view(ctx, fused.bias, q_rows, 0),
+            x);
+    }
+    case AttentionQkvLayout::qk_v:
+    {
+        const auto& fused = proj.qk_v.qk_proj;
+        return build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, q_rows, 0),
+            fused_bias_view(ctx, fused.bias, q_rows, 0),
+            x);
+    }
+    case AttentionQkvLayout::qv_k:
+    {
+        const auto& fused = proj.qv_k.qv_proj;
+        return build_weighted_projection(
+            ctx,
+            fused_weight_view(ctx, fused.weight, q_rows, 0),
+            fused_bias_view(ctx, fused.bias, q_rows, 0),
+            x);
+    }
+    case AttentionQkvLayout::q_kv:
+        return proj.q_kv.q_proj.build_cgraph(ctx, x);
+    case AttentionQkvLayout::separate:
+    default:
+        return proj.separate.q_proj.build_cgraph(ctx, x);
+    }
+}
+
 ggml_tensor* Qwen2MLP::build_cgraph(ggml_context* ctx, ggml_tensor* x) const
 {
-    auto gate = gate_proj.build_cgraph(ctx, x);
-    auto up_states = up_proj.build_cgraph(ctx, x);
+    ggml_tensor* up_states;
+    if (gate_up_fused)
+    {
+        up_states = gate_up_proj.build_cgraph(ctx, x);
+        up_states = ggml_swiglu(ctx, up_states);
+    }
+    else
+    {
+        auto gate = gate_proj.build_cgraph(ctx, x);
+        up_states = up_proj.build_cgraph(ctx, x);
+        up_states = ggml_swiglu_split(ctx, gate, up_states);
+    }
 
-    up_states = ggml_swiglu_split(ctx, gate, up_states);
     return down_proj.build_cgraph(ctx, up_states);
 }
 

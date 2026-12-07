@@ -5,7 +5,9 @@
 #include "stft.h"
 
 #include <array>
+#include <cstddef>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <string_view>
 
@@ -58,6 +60,15 @@ struct CausalConvPositionEmbedding
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_backend_op_capabilities capabilities) const;
 };
 
+enum class AttentionQkvLayout
+{
+    separate,
+    qkv,
+    qk_v,
+    qv_k,
+    q_kv,
+};
+
 struct InputEmbedding
 {
     Linear proj;
@@ -100,18 +111,68 @@ struct AdaLayerNormZero
 
 struct Attention
 {
+    Attention() : proj{}, to_out{} {}
+
     int heads;
     bool fattn;
 
-    Linear to_q;
-    Linear to_k;
-    Linear to_v;
-    Linear to_out;
-
     void OnLoad(gguf_loader& loader, std::string_view prefix);
+
+    std::array<ggml_tensor*, 3> build_qkv(ggml_context* ctx, ggml_tensor* x) const;
+    std::pair<ggml_tensor*, ggml_tensor*> build_kv(ggml_context* ctx, ggml_tensor* x) const;
+    ggml_tensor* build_q(ggml_context* ctx, ggml_tensor* x) const;
+
+    union
+    {
+        struct
+        {
+            Linear to_q;
+            Linear to_k;
+            Linear to_v;
+        } separate;
+
+        struct
+        {
+            Linear to_qkv;
+        } qkv;
+
+        struct
+        {
+            Linear to_qk;
+            Linear pad_qk;
+            Linear to_v;
+        } qk_v;
+
+        struct
+        {
+            Linear to_qv;
+            Linear to_k;
+            Linear pad_qv;
+        } qv_k;
+
+        struct
+        {
+            Linear to_q;
+            Linear to_kv;
+            Linear pad_kv;
+        } q_kv;
+    } proj;
+
+    Linear to_out;
+    AttentionQkvLayout qkv_layout = AttentionQkvLayout::separate;
+    int64_t q_rows = 0;
+    int64_t k_rows = 0;
+    int64_t v_rows = 0;
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* position_ids, int64_t cut_len, cosyvoice_kv_cache* kv_cache, ggml_cgraph* gf, ggml_tensor* attn_mask, int layer_idx) const;
 };
+
+// The loader loads to_q/to_k/to_v once into the separate slots and the fused
+// branches never reload their surviving member, so each surviving member must
+// alias the slot of its separate counterpart.
+static_assert(offsetof(Attention, proj.qk_v.to_v) == offsetof(Attention, proj.separate.to_v), "proj.qk_v.to_v must alias proj.separate.to_v");
+static_assert(offsetof(Attention, proj.qv_k.to_k) == offsetof(Attention, proj.separate.to_k), "proj.qv_k.to_k must alias proj.separate.to_k");
+static_assert(offsetof(Attention, proj.q_kv.to_q) == offsetof(Attention, proj.separate.to_q), "proj.q_kv.to_q must alias proj.separate.to_q");
 
 struct FeedForward
 {
@@ -368,13 +429,25 @@ struct CausalHiFTGenerator
 
 struct Qwen2MLP
 {
+    Qwen2MLP() : gate_up_proj{}, down_proj{} {}
+
     void OnLoad(gguf_loader& loader, std::string_view prefix);
 
     ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x) const;
 
-    Linear gate_proj;
-    Linear up_proj;
+    union
+    {
+        struct
+        {
+            Linear gate_proj;
+            Linear up_proj;
+        };
+
+        Linear gate_up_proj;
+    };
+
     Linear down_proj;
+    bool gate_up_fused = false;
 };
 
 struct Qwen2RMSNorm
@@ -388,13 +461,62 @@ struct Qwen2RMSNorm
 
 struct Qwen2Attention
 {
+    Qwen2Attention() : proj{}, o_proj{} {}
+
     void OnLoad(gguf_loader& loader, std::string_view prefix);
 
-    Linear q_proj;
-    Linear k_proj;
-    Linear v_proj;
+    std::array<ggml_tensor*, 3> build_qkv(ggml_context* ctx, ggml_tensor* x) const;
+    std::pair<ggml_tensor*, ggml_tensor*> build_kv(ggml_context* ctx, ggml_tensor* x) const;
+    ggml_tensor* build_q(ggml_context* ctx, ggml_tensor* x) const;
+
+    union
+    {
+        struct
+        {
+            Linear q_proj;
+            Linear k_proj;
+            Linear v_proj;
+        } separate;
+
+        struct
+        {
+            Linear qkv_proj;
+        } qkv;
+
+        struct
+        {
+            Linear qk_proj;
+            Linear pad_qk;
+            Linear v_proj;
+        } qk_v;
+
+        struct
+        {
+            Linear qv_proj;
+            Linear k_proj;
+            Linear pad_qv;
+        } qv_k;
+
+        struct
+        {
+            Linear q_proj;
+            Linear kv_proj;
+            Linear pad_kv;
+        } q_kv;
+    } proj;
+
     Linear o_proj;
+    AttentionQkvLayout qkv_layout = AttentionQkvLayout::separate;
+    int64_t q_rows = 0;
+    int64_t k_rows = 0;
+    int64_t v_rows = 0;
 };
+
+// Same aliasing invariant as Attention: the surviving member is loaded once
+// into the separate slot and read back through the fused branch's view.
+static_assert(offsetof(Qwen2Attention, proj.qk_v.v_proj) == offsetof(Qwen2Attention, proj.separate.v_proj), "proj.qk_v.v_proj must alias proj.separate.v_proj");
+static_assert(offsetof(Qwen2Attention, proj.qv_k.k_proj) == offsetof(Qwen2Attention, proj.separate.k_proj), "proj.qv_k.k_proj must alias proj.separate.k_proj");
+static_assert(offsetof(Qwen2Attention, proj.q_kv.q_proj) == offsetof(Qwen2Attention, proj.separate.q_proj), "proj.q_kv.q_proj must alias proj.separate.q_proj");
 
 struct Qwen2DecoderLayer
 {

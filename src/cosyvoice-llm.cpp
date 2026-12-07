@@ -19,6 +19,17 @@ static void build_causal_mask(ggml_fp16_t* mask, uint32_t n_batch, uint32_t seq_
     }
 }
 
+// Splits a [dim, seq] projection into [head_dim, heads, seq] without a copy. The
+// source may be a row slice of a fused projection, so the strides come from the
+// source itself and the head range must stay inside one row.
+static ggml_tensor* head_view(ggml_context* ctx, ggml_tensor* x, int64_t dim, int num_heads)
+{
+    GGML_ASSERT(num_heads > 0 && dim == x->ne[0] && dim % num_heads == 0);
+    const auto head_dim = dim / num_heads;
+    GGML_ASSERT(head_dim * x->nb[0] <= x->nb[1]);
+    return ggml_view_3d(ctx, x, head_dim, num_heads, x->ne[1], head_dim * x->nb[0], x->nb[1], 0);
+}
+
 static ggml_tensor* build_qwen2_decoder_layer(const Qwen2DecoderLayer& layer, ggml_context* ctx0, ggml_cgraph* gf, ggml_tensor* hidden_states, ggml_tensor* position_ids, cosyvoice_kv_cache& kv_cache, ggml_tensor* attention_mask, float rope_theta, float rms_norm_eps, int num_attention_heads, int num_key_value_heads, int layer_idx, bool last_token_only = false)
 {
     auto residual = hidden_states;
@@ -46,25 +57,27 @@ static ggml_tensor* build_qwen2_decoder_layer(const Qwen2DecoderLayer& layer, gg
         attention_mask = nullptr;
     }
 
-    auto query_states = layer.self_attn.q_proj.build_cgraph(ctx0, q_source);
-    auto key_states = layer.self_attn.k_proj.build_cgraph(ctx0, hidden_states);
-    auto value_states = layer.self_attn.v_proj.build_cgraph(ctx0, hidden_states);
+    ggml_tensor* query_states;
+    ggml_tensor* key_states;
+    ggml_tensor* value_states;
+    if (last_token_only)
+    {
+        auto kv = layer.self_attn.build_kv(ctx0, hidden_states);
+        key_states = kv.first;
+        value_states = kv.second;
+        query_states = layer.self_attn.build_q(ctx0, q_source);
+    }
+    else
+    {
+        auto qkv = layer.self_attn.build_qkv(ctx0, hidden_states);
+        query_states = qkv[0];
+        key_states = qkv[1];
+        value_states = qkv[2];
+    }
 
-    query_states = ggml_reshape_3d(
-        ctx0, query_states,
-        query_states->ne[0] / num_attention_heads,
-        num_attention_heads,
-        query_states->ne[1]);
-    key_states = ggml_reshape_3d(
-        ctx0, key_states,
-        key_states->ne[0] / num_key_value_heads,
-        num_key_value_heads,
-        key_states->ne[1]);
-    value_states = ggml_reshape_3d(
-        ctx0, value_states,
-        value_states->ne[0] / num_key_value_heads,
-        num_key_value_heads,
-        value_states->ne[1]);
+    query_states = head_view(ctx0, query_states, query_states->ne[0], num_attention_heads);
+    key_states = head_view(ctx0, key_states, key_states->ne[0], num_key_value_heads);
+    value_states = head_view(ctx0, value_states, value_states->ne[0], num_key_value_heads);
 
     query_states = ggml_rope_ext(ctx0, query_states, q_positions, nullptr, static_cast<int>(query_states->ne[0]), GGML_ROPE_TYPE_NEOX, 0, rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
     key_states = ggml_rope_ext(ctx0, key_states, position_ids, nullptr, static_cast<int>(key_states->ne[0]), GGML_ROPE_TYPE_NEOX, 0, rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
@@ -269,19 +282,10 @@ bool cosyvoice_model_3::llm_prefill(
 
         hidden_states = layer.input_layernorm.build_cgraph(ctx0, hidden_states, llm.rms_norm_eps);
 
-        auto key_states = layer.self_attn.k_proj.build_cgraph(ctx0, hidden_states);
-        auto value_states = layer.self_attn.v_proj.build_cgraph(ctx0, hidden_states);
+        auto [key_states, value_states] = layer.self_attn.build_kv(ctx0, hidden_states);
 
-        key_states = ggml_reshape_3d(
-            ctx0, key_states,
-            key_states->ne[0] / num_key_value_heads,
-            num_key_value_heads,
-            key_states->ne[1]);
-        value_states = ggml_reshape_3d(
-            ctx0, value_states,
-            value_states->ne[0] / num_key_value_heads,
-            num_key_value_heads,
-            value_states->ne[1]);
+        key_states = head_view(ctx0, key_states, key_states->ne[0], num_key_value_heads);
+        value_states = head_view(ctx0, value_states, value_states->ne[0], num_key_value_heads);
 
         key_states = ggml_rope_ext(ctx0, key_states, position_ids, nullptr, static_cast<int>(key_states->ne[0]), GGML_ROPE_TYPE_NEOX, 0, llm.rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
 

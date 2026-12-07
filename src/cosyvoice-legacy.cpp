@@ -55,6 +55,8 @@ static cosyvoice_model_params_t cosyvoice_context_params_to_model_params(
     params_flat.sampler_ctx = params->sampler_ctx;
 
     params_flat.strict_seed_mode = true;
+    params_flat.llm_weight_fusion = true;
+    params_flat.dit_weight_fusion = true;
     params_flat.n_workers = 1;
     params_flat.dit_kv_cache_type = COSYVOICE_MAKE_SEPARATE_KV_CACHE(
         COSYVOICE_KV_CACHE_TYPE_Q8_0, COSYVOICE_KV_CACHE_TYPE_Q4_0, COSYVOICE_KV_CACHE_TYPE_Q8_0);

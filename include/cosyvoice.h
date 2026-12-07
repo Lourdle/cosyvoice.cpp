@@ -286,12 +286,14 @@ typedef int (*cosyvoice_sampler_ext_t)(
 #define COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN         (1u << 2)
 #define COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK (1u << 3)
 #define COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK (1u << 4)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION           (1u << 5)
+#define COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION           (1u << 6)
 
 /**
  * @brief Flat parameters used when loading a model.
  *
- * The five boolean options share one 32-bit word: `flags` is the raw bitmask
- * and the bitfields are aliases for the individual flags. Bits 5-31 are reserved.
+ * The seven boolean options share one 32-bit word: `flags` is the raw bitmask
+ * and the bitfields are aliases for the individual flags. Bits 7-31 are reserved.
  */
 typedef struct cosyvoice_model_params
 {
@@ -300,7 +302,9 @@ typedef struct cosyvoice_model_params
         struct
         {
 #if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__) || defined(_BYTE_ORDER) && (_BYTE_ORDER == _BIG_ENDIAN) || defined(__BIG_ENDIAN__) && !defined(__LITTLE_ENDIAN__) || defined(__ARMEB__) || defined(__MIPSEB__) || defined(__sparc__)
-            uint32_t : 27;                              ///< Reserved bits.
+            uint32_t : 25;                              ///< Reserved bits.
+            uint32_t dit_weight_fusion : 1;             ///< Fuse compatible DiT attention q/k/v weights into larger matrices. Default: true.
+            uint32_t llm_weight_fusion : 1;             ///< Fuse compatible LLM attention q/k/v and gate/up weights into larger matrices. Default: true.
             uint32_t dit_allow_kv_cache_fallback : 1;   ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
             uint32_t llm_allow_kv_cache_fallback : 1;   ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
             uint32_t flow_use_flash_attn : 1;           ///< Use flash attention for the Flow module if supported.
@@ -312,10 +316,12 @@ typedef struct cosyvoice_model_params
             uint32_t flow_use_flash_attn : 1;           ///< Use flash attention for the Flow module if supported.
             uint32_t llm_allow_kv_cache_fallback : 1;   ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
             uint32_t dit_allow_kv_cache_fallback : 1;   ///< If true, fall back to a Flash Attention-compatible KV cache type when the requested one is unsupported.
-            uint32_t : 27;                              ///< Reserved bits.
+            uint32_t llm_weight_fusion : 1;             ///< Fuse compatible LLM attention q/k/v and gate/up weights into larger matrices. Default: true.
+            uint32_t dit_weight_fusion : 1;             ///< Fuse compatible DiT attention q/k/v weights into larger matrices. Default: true.
+            uint32_t : 25;                              ///< Reserved bits.
 #endif
         };
-        uint32_t flags; ///< Bitmask of COSYVOICE_MODEL_PARAMS_FLAG_* values. Bits 5-31 are reserved.
+        uint32_t flags; ///< Bitmask of COSYVOICE_MODEL_PARAMS_FLAG_* values. Bits 7-31 are reserved.
     };
 
     union
