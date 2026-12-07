@@ -352,7 +352,7 @@ void cosyvoice_log_callback_default(ggml_log_level level, const char* text, void
 #endif
 }
 
-static bool mmap_zero_copy_eligible(ggml_backend_t backend)
+static bool host_zero_copy_eligible(ggml_backend_t backend)
 {
     if (const char* env = std::getenv("COSYVOICE_NO_MMAP_ZEROCOPY"); env && *env && std::strcmp(env, "0") != 0)
         return false;
@@ -371,7 +371,8 @@ static cosyvoice_context_t cosyvoice_load_impl(
     const cosyvoice_model_params_t& params,
     ggml_backend_t backend,
     uint32_t n_threads,
-    file_mmap* mmap_owner)
+    file_mmap* mmap_owner,
+    bool zero_copy)
 {
     gguf_parser parser;
     gguf_loader loader(parser, data, size);
@@ -383,8 +384,20 @@ static cosyvoice_context_t cosyvoice_load_impl(
         ctx = new cosyvoice_context_3(params,
             backend ? backend : ggml_backend_init_best()
         );
-        if (mmap_owner && mmap_zero_copy_eligible(ctx->worker->backend.get()))
-            ctx->shared->mmap = std::move(*mmap_owner);
+        if (host_zero_copy_eligible(ctx->worker->backend.get()))
+        {
+            if (mmap_owner)
+            {
+                ctx->shared->mmap = std::move(*mmap_owner);
+                ctx->shared->host_alias = ctx->shared->mmap.data();
+                ctx->shared->host_alias_size = ctx->shared->mmap.size();
+            }
+            else if (zero_copy)
+            {
+                ctx->shared->host_alias = data;
+                ctx->shared->host_alias_size = size;
+            }
+        }
 
         ctx->cosyvoice_model_3::load(loader);
         ctx->cosyvoice_tokenizer::load(loader);
@@ -414,7 +427,8 @@ static cosyvoice_context_t cosyvoice_load_model_impl(
     const cosyvoice_model_params_t* params,
     ggml_backend_t backend,
     uint32_t n_threads,
-    file_mmap* mmap_owner)
+    file_mmap* mmap_owner,
+    bool zero_copy)
 {
     cosyvoice_model_params_t defaults;
     if (!params)
@@ -424,7 +438,7 @@ static cosyvoice_context_t cosyvoice_load_model_impl(
         params = &defaults;
     }
 
-    return cosyvoice_load_impl(data, size, *params, backend, n_threads, mmap_owner);
+    return cosyvoice_load_impl(data, size, *params, backend, n_threads, mmap_owner, zero_copy);
 }
 
 cosyvoice_context_t cosyvoice_load_model_ext(
@@ -434,17 +448,18 @@ cosyvoice_context_t cosyvoice_load_model_ext(
     uint32_t n_threads)
 {
     file_mmap mmap(filename);
-    return mmap ? cosyvoice_load_model_impl(mmap.data(), mmap.size(), params, backend, n_threads, &mmap) : nullptr;
+    return mmap ? cosyvoice_load_model_impl(mmap.data(), mmap.size(), params, backend, n_threads, &mmap, false) : nullptr;
 }
 
 cosyvoice_context_t cosyvoice_load_model_from_memory(
     const void* data,
     size_t size,
+    bool zero_copy,
     const cosyvoice_model_params_t* params,
     ggml_backend_t backend,
     uint32_t n_threads)
 {
-    return cosyvoice_load_model_impl(data, size, params, backend, n_threads, nullptr);
+    return cosyvoice_load_model_impl(data, size, params, backend, n_threads, nullptr, zero_copy);
 }
 
 cosyvoice_context_t cosyvoice_load_model_with_params(const char* filename, const cosyvoice_model_params_t* params)

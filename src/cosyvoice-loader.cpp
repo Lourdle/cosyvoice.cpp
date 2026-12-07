@@ -1204,7 +1204,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
 
 
     // Weight fusion copies rows out of the GGUF file into new tensors, which is
-    // incompatible with zero-copy weight views over the file mapping.
+    // incompatible with zero-copy weight views over host memory.
     const auto weight_fusion_requested = [](const char* env_name, bool requested)
     {
         const char* env = std::getenv(env_name);
@@ -1213,9 +1213,9 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     };
 
     loader.set_info(LOADER_INFO_LLM_WEIGHT_FUSION,
-        (weight_fusion_requested("COSYVOICE_LLM_WEIGHT_FUSION", shared->params.llm_weight_fusion) && !shared->mmap) ? 1 : 0);
+        (weight_fusion_requested("COSYVOICE_LLM_WEIGHT_FUSION", shared->params.llm_weight_fusion) && !shared->host_alias) ? 1 : 0);
     loader.set_info(LOADER_INFO_DIT_WEIGHT_FUSION,
-        (weight_fusion_requested("COSYVOICE_DIT_WEIGHT_FUSION", shared->params.dit_weight_fusion) && !shared->mmap) ? 1 : 0);
+        (weight_fusion_requested("COSYVOICE_DIT_WEIGHT_FUSION", shared->params.dit_weight_fusion) && !shared->host_alias) ? 1 : 0);
 
     flow.OnLoad(loader, {});
     hift.OnLoad(loader, {});
@@ -1305,24 +1305,45 @@ void cosyvoice_model_3::load(gguf_loader& loader)
             props.name));
     }
 
-    // When the loader owns the file mapping (cosyvoice_load_from_file_ext), weights can be
-    // used in place: the host buffer below wraps the mapping and tensors point into it
-    // without an upload. Only the CPU device advertises buffer_from_host_ptr; GPUs and
-    // caller-owned buffers keep using the copy path.
+    // When the weights point into host memory (a file mapping or a caller-owned buffer
+    // from a zero-copy in-memory load), they can be used in place: the host buffer below
+    // wraps that memory and tensors point into it without an upload. Only the CPU device
+    // advertises buffer_from_host_ptr; GPUs keep using the copy path. The host buffer
+    // requires an aligned base, so skip the leading bytes of an unaligned caller buffer.
+    // GGUF tensor data starts on an alignment boundary, so no tensor lives in those bytes.
 
-    if (shared->mmap)
+    if (shared->host_alias)
     {
-        size_t max_tensor_size = 0;
-        for (const auto& [name, tensor] : tensors)
-            max_tensor_size = std::max(max_tensor_size, ggml_nbytes(*tensor));
+        auto* host_base = static_cast<const char*>(shared->host_alias);
+        const size_t pad = (alignment - reinterpret_cast<uintptr_t>(host_base) % alignment) % alignment;
+        const bool fits = shared->host_alias_size >= pad
+            && std::all_of(tensors.begin(), tensors.end(), [&](const auto& entry)
+            {
+                const auto* data = static_cast<const char*>(ggml_get_data(*entry.second));
+                return data >= host_base + pad;
+            });
 
-        shared->mmap_buffer.reset(ggml_backend_dev_buffer_from_host_ptr(
-            ggml_backend_get_device(backend),
-            const_cast<void*>(shared->mmap.data()),
-            shared->mmap.size(),
-            max_tensor_size));
-        if (!shared->mmap_buffer)
-            throw std::runtime_error("Failed to map the model weights from the file mapping.\n");
+        if (!fits)
+        {
+            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN,
+                "weights: the host buffer does not fit the model weights; copying the weights instead.\n");
+            shared->host_alias = nullptr;
+            shared->host_alias_size = 0;
+        }
+        else
+        {
+            size_t max_tensor_size = 0;
+            for (const auto& [name, tensor] : tensors)
+                max_tensor_size = std::max(max_tensor_size, ggml_nbytes(*tensor));
+
+            shared->mmap_buffer.reset(ggml_backend_dev_buffer_from_host_ptr(
+                ggml_backend_get_device(backend),
+                const_cast<char*>(host_base + pad),
+                shared->host_alias_size - pad,
+                max_tensor_size));
+            if (!shared->mmap_buffer)
+                throw std::runtime_error("Failed to map the model weights from host memory.\n");
+        }
     }
 
     const int mel_dim = flow.decoder.estimator.mel_dim;
@@ -1349,7 +1370,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     for (const auto& [name, tensor] : tensors)
         if (tensor != &llm.embed_tokens_weight
             && tensor != &llm.speech_embedding_weight
-            && !shared->mmap)
+            && !shared->host_alias)
             mem_size += get_aligned_size(ggml_backend_buft_get_alloc_size(buft, *tensor), alignment);
     for (const auto& derived : loader.derived_tensors)
         mem_size += get_aligned_size(query_alloc_size(derived.type, derived.ne), alignment);
@@ -1440,7 +1461,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     shared->ctx.reset(ggml_init(params));
 
     mem_size = sizeof(float) * hift.nfft;
-    if (!shared->mmap)
+    if (!shared->host_alias)
         mem_size += ggml_backend_buft_get_alloc_size(ggml_backend_cpu_buffer_type(), llm.embed_tokens_weight)
             + ggml_backend_buft_get_alloc_size(ggml_backend_cpu_buffer_type(), llm.speech_embedding_weight);
     shared->cpu_buffer.reset(ggml_backend_buft_alloc_buffer(ggml_backend_get_default_buffer_type(cpu_backend), mem_size));
@@ -1467,7 +1488,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         if (tensor == &llm.embed_tokens_weight
             || tensor == &llm.speech_embedding_weight)
         {
-            if (shared->mmap)
+            if (shared->host_alias)
                 ggml_backend_tensor_alloc(shared->mmap_buffer.get(), new_tensor, ggml_get_data(*tensor));
             else
             {
@@ -1475,7 +1496,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
                 set_cpu_tensor(new_tensor, ggml_get_data(*tensor), tensor_size);
             }
         }
-        else if (shared->mmap)
+        else if (shared->host_alias)
             ggml_backend_tensor_alloc(shared->mmap_buffer.get(), new_tensor, ggml_get_data(*tensor));
         else
         {

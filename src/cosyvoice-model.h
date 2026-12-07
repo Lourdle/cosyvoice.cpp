@@ -30,8 +30,12 @@ struct cosyvoice_model_shared
 
     // Keeps the model file mapping alive when weights are used zero-copy from it.
     file_mmap mmap;
-    // Read-only view over `mmap`; does not own the memory. Declared after `mmap` so it is
-    // destroyed first.
+    // Host memory the weight tensors point into: the file mapping, or the caller-owned
+    // buffer of a zero-copy in-memory load. Not owned by the model.
+    const void* host_alias = nullptr;
+    size_t host_alias_size = 0;
+    // Read-only view over `host_alias`; does not own the memory. Declared after `mmap` so
+    // it is destroyed first.
     ggml_backend_buffer_ptr mmap_buffer;
 
     std::unique_ptr<ggml_backend_buffer_ptr[]> buffers;

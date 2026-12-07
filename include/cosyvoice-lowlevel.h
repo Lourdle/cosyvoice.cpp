@@ -119,11 +119,16 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
  * @note `backend == NULL` selects the default backend.
  * @note If `backend != NULL`, backend ownership is transferred to the created context and released by `cosyvoice_free()`.
  * @note Set `n_threads` to 0 to use hardware concurrency when available.
- * @note After loading, the data buffer is no longer needed and can be freed by the caller.
+ * @note With `zero_copy == false`, the data buffer is no longer needed after loading and can be freed by the caller.
+ * @note With `zero_copy == true`, a CPU backend that supports `buffer_from_host_ptr` points the weight tensors
+ *       into `data` instead of copying them; the buffer needs no alignment. It must stay valid and unchanged
+ *       until `cosyvoice_free()` (including any context created by `cosyvoice_duplicate_context()`);
+ *       other backends fall back to copying.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
     const void*                       data,
     size_t                            size,
+    bool                              zero_copy,
     const cosyvoice_model_params_t*   params,
     ggml_backend_t                    backend,
     uint32_t                          n_threads

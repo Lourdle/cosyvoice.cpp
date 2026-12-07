@@ -119,7 +119,7 @@ cosyvoice_context_t cosyvoice_load_ext(
     }
 
     auto params_flat = cosyvoice_context_params_to_model_params(params, version);
-    return cosyvoice_load_model_from_memory(data, size, &params_flat, backend, n_threads);
+    return cosyvoice_load_model_from_memory(data, size, false, &params_flat, backend, n_threads);
 }
 
 cosyvoice_context_t cosyvoice_load_from_file_ext(
