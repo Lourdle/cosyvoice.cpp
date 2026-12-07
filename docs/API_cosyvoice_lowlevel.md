@@ -206,6 +206,7 @@ Context handle on success; `NULL` on failure.
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
     const void*                       data,
     size_t                            size,
+    bool                              zero_copy,
     const cosyvoice_model_params_t*   params,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
@@ -220,6 +221,7 @@ Loads a model context from an in-memory GGUF buffer using flat model parameters.
 
 - `data`: Pointer to the model GGUF data in memory.
 - `size`: Size of the model data in bytes.
+- `zero_copy`: When true, use the buffer in place instead of copying the weights (see Remarks).
 - `params`: Model parameters. `NULL` uses defaults.
 - `backend`: Optional backend handle. If non-null, ownership is transferred to the created context.
 - `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
@@ -230,7 +232,9 @@ Context handle on success; `NULL` on failure.
 
 ### Remarks
 
-After loading, the data buffer is no longer needed and can be freed by the caller.
+With `zero_copy == false`, the data buffer is no longer needed after loading and can be freed by the caller.
+
+With `zero_copy == true`, a CPU backend that supports `buffer_from_host_ptr` points the weight tensors into `data` instead of copying them, so the buffer must stay valid and unchanged until the context is freed (including contexts created by `cosyvoice_duplicate_context()`). The buffer does not need to be aligned; the loader aligns the weight view internally and leaves at most `alignment - 1` leading bytes unused. Other backends, and runs with `COSYVOICE_NO_MMAP_ZEROCOPY` set, fall back to copying and keep the non-zero-copy lifetime rule. Weight fusion is disabled for in-place loads because the fused matrices must be built in new tensors.
 
 ## cosyvoice_load_from_file_ext
 

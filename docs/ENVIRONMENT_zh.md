@@ -42,16 +42,17 @@ COSYVOICE_SIMD_LEVEL=avx2 cosyvoice-cli --model model.gguf --prompt-speech promp
 
 ## `COSYVOICE_NO_MMAP_ZEROCOPY`
 
-在模型加载时读取。当模型从文件加载时，CPU 后端会直接使用文件映射：权重张量指向映射的 GGUF，而不是复制到单独的 CPU 缓冲区。这样可大约省下一份模型大小的常驻内存，并加快加载。将该变量设为除 `0` 以外的任意值可强制回退到旧的拷贝行为。
+在模型加载时读取。当模型从文件加载时，CPU 后端会直接使用文件映射：权重张量指向映射的 GGUF，而不是复制到单独的 CPU 缓冲区。`cosyvoice_load_model_from_memory()` 在 `zero_copy` 为 `true` 时也使用同样的原地路径。这样可大约省下一份模型大小的常驻内存，并加快加载。将该变量设为除 `0` 以外的任意值可强制回退到旧的拷贝行为。
 
 - 仅在当前设备为 CPU 后端且支持 `buffer_from_host_ptr` 时生效；GPU 加载始终把权重拷贝到设备。
 - 上下文存活期间映射文件保持打开。Windows 上该文件以 `FILE_SHARE_DELETE` 打开，因此仍可被改名或删除；删除会在上下文释放时生效，在此之前原映射仍可正常读取。
+- 原地使用内存缓冲区时，该缓冲区必须保持有效且不被写入，直到上下文释放。
 
 ## `COSYVOICE_LLM_WEIGHT_FUSION`
 
 在模型加载时读取。当 LLM 权重被拷贝到后端时，加载器会把兼容的 attention q/k/v 投影与 MLP gate/up 投影拼接成单个矩阵。attention 融合在 q/k/v 类型全部相同时使用 `qkv`，否则按 `qk_v`、`qv_k`、`q_kv` 顺序选择首个可融合组合。每个融合组只执行一次矩阵乘法，各投影取自其输出的视图；若 q/k/v 类型互不相同，则保持独立投影。使用拷贝路径时默认开启；对无法融合的布局或类型回退为独立投影。模型参数 `llm_weight_fusion` 是主开关；将该变量设为 `0` 会强制关闭融合，其他任意值不会改变该参数。
 
-CPU 原地使用文件映射时（未设置 `COSYVOICE_NO_MMAP_ZEROCOPY` 且 CPU 后端支持 `buffer_from_host_ptr`）不会融合，因为需要拷贝才能构造拼接矩阵。设置 `COSYVOICE_NO_MMAP_ZEROCOPY=1` 可在 CPU 上恢复融合，代价是权重会被拷贝一次。启用 verbose 日志时，加载器会以 INFO 级别输出融合组数量及各 attention 布局的组数。
+CPU 原地加载时（文件映射，或 `zero_copy` 为 `true` 的内存缓冲区，且未设置 `COSYVOICE_NO_MMAP_ZEROCOPY`、CPU 后端支持 `buffer_from_host_ptr`）不会融合，因为需要拷贝才能构造拼接矩阵。设置 `COSYVOICE_NO_MMAP_ZEROCOPY=1` 可在 CPU 上恢复融合，代价是权重会被拷贝一次。启用 verbose 日志时，加载器会以 INFO 级别输出融合组数量及各 attention 布局的组数。
 
 ## `COSYVOICE_DIT_WEIGHT_FUSION`
 

@@ -42,16 +42,17 @@ Only applicable on x86-64. Non-x86 builds (including SIMDe-on-ARM64) fix the tie
 
 ## `COSYVOICE_NO_MMAP_ZEROCOPY`
 
-Read at model load. When a model is loaded from a file, CPU backends use the file mapping in place: weight tensors point into the mapped GGUF instead of being copied into a separate CPU buffer. This saves roughly one model-sized copy of resident memory and speeds up loading. Set this variable to any value other than `0` to force the previous copy behavior.
+Read at model load. When a model is loaded from a file, CPU backends use the file mapping in place: weight tensors point into the mapped GGUF instead of being copied into a separate CPU buffer. The same in-place path is used by `cosyvoice_load_model_from_memory()` when `zero_copy` is true. This saves roughly one model-sized copy of resident memory and speeds up loading. Set this variable to any value other than `0` to force the previous copy behavior.
 
 - Only applies when the active device is the CPU backend and it supports `buffer_from_host_ptr`; GPU loads always copy the weights to the device.
 - While the context is alive the mapped file stays open. On Windows the file is opened with `FILE_SHARE_DELETE`, so it can still be renamed or deleted; the deletion takes effect when the context is released, and the original mapping stays readable until then.
+- When weights are used in place from an in-memory buffer, that buffer must stay valid and unchanged until the context is released.
 
 ## `COSYVOICE_LLM_WEIGHT_FUSION`
 
 Read at model load. When the LLM weights are copied to the backend, the loader concatenates compatible attention q/k/v projections and MLP gate/up projections into single matrices. Attention fusion uses `qkv` when all three projections share a type; otherwise it selects the first available pair in `qk_v`, `qv_k`, `q_kv` order. Each fused group is evaluated with one matrix multiplication and the individual projections are views into its output; if q/k/v all have distinct types, they remain separate. This is enabled by default when the copy path is used and falls back to separate projections for layouts or types that cannot be fused. The `llm_weight_fusion` model parameter is the primary switch; setting the variable to `0` force-disables fusion, while any other value leaves the parameter unchanged.
 
-Fusion does not apply to CPU loads that use the file mapping in place (`COSYVOICE_NO_MMAP_ZEROCOPY` unset and the CPU backend supports `buffer_from_host_ptr`), because the copy is what makes the concatenated matrix possible. Setting `COSYVOICE_NO_MMAP_ZEROCOPY=1` restores fusion on CPU at the cost of copying the weights once. The loader logs the number of fused groups and the attention layout counts at INFO level when verbose logging is enabled.
+Fusion does not apply to in-place CPU loads (a file mapping, or an in-memory buffer loaded with `zero_copy`, while `COSYVOICE_NO_MMAP_ZEROCOPY` is unset and the CPU backend supports `buffer_from_host_ptr`), because the copy is what makes the concatenated matrix possible. Setting `COSYVOICE_NO_MMAP_ZEROCOPY=1` restores fusion on CPU at the cost of copying the weights once. The loader logs the number of fused groups and the attention layout counts at INFO level when verbose logging is enabled.
 
 ## `COSYVOICE_DIT_WEIGHT_FUSION`
 

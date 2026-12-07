@@ -206,6 +206,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
     const void*                       data,
     size_t                            size,
+    bool                              zero_copy,
     const cosyvoice_model_params_t*   params,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
@@ -220,6 +221,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
 
 - `data`：内存中的模型 GGUF 数据指针。
 - `size`：数据字节大小。
+- `zero_copy`：为 `true` 时原地使用缓冲区而不是拷贝权重（见备注）。
 - `params`：模型参数。传 `NULL` 使用默认参数。
 - `backend`：可选后端句柄。
 - `n_threads`：CPU 线程数；传 `0` 时自动使用硬件并发数。
@@ -230,7 +232,9 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
 
 ### 备注
 
-加载完成后，数据缓冲区可由调用方释放。
+`zero_copy == false` 时，加载完成后数据缓冲区即可由调用方释放。
+
+`zero_copy == true` 时，若 CPU 后端支持 `buffer_from_host_ptr`，权重张量直接指向 `data` 而不拷贝，因此该缓冲区必须保持有效且不被写入，直到上下文释放（包括 `cosyvoice_duplicate_context()` 创建的副本）。缓冲区不需要对齐；加载器会在内部对齐权重视图，最多不使用开头 `alignment - 1` 个字节。其他后端、以及设置了 `COSYVOICE_NO_MMAP_ZEROCOPY` 的运行会回退到拷贝路径，仍适用非零拷贝的生命周期规则。原地加载时权重融合会被禁用，因为融合矩阵必须构建在新张量中。
 
 ## cosyvoice_load_from_file_ext
 
