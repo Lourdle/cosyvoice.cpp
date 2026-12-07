@@ -1308,42 +1308,22 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     // When the weights point into host memory (a file mapping or a caller-owned buffer
     // from a zero-copy in-memory load), they can be used in place: the host buffer below
     // wraps that memory and tensors point into it without an upload. Only the CPU device
-    // advertises buffer_from_host_ptr; GPUs keep using the copy path. The host buffer
-    // requires an aligned base, so skip the leading bytes of an unaligned caller buffer.
-    // GGUF tensor data starts on an alignment boundary, so no tensor lives in those bytes.
+    // advertises buffer_from_host_ptr; GPUs keep using the copy path. The alias was
+    // aligned and range-checked against the parsed tensors before loading started.
 
     if (shared->host_alias)
     {
-        auto* host_base = static_cast<const char*>(shared->host_alias);
-        const size_t pad = (alignment - reinterpret_cast<uintptr_t>(host_base) % alignment) % alignment;
-        const bool fits = shared->host_alias_size >= pad
-            && std::all_of(tensors.begin(), tensors.end(), [&](const auto& entry)
-            {
-                const auto* data = static_cast<const char*>(ggml_get_data(*entry.second));
-                return data >= host_base + pad;
-            });
+        size_t max_tensor_size = 0;
+        for (const auto& [name, tensor] : tensors)
+            max_tensor_size = std::max(max_tensor_size, ggml_nbytes(*tensor));
 
-        if (!fits)
-        {
-            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN,
-                "weights: the host buffer does not fit the model weights; copying the weights instead.\n");
-            shared->host_alias = nullptr;
-            shared->host_alias_size = 0;
-        }
-        else
-        {
-            size_t max_tensor_size = 0;
-            for (const auto& [name, tensor] : tensors)
-                max_tensor_size = std::max(max_tensor_size, ggml_nbytes(*tensor));
-
-            shared->mmap_buffer.reset(ggml_backend_dev_buffer_from_host_ptr(
-                ggml_backend_get_device(backend),
-                const_cast<char*>(host_base + pad),
-                shared->host_alias_size - pad,
-                max_tensor_size));
-            if (!shared->mmap_buffer)
-                throw std::runtime_error("Failed to map the model weights from host memory.\n");
-        }
+        shared->host_buffer.reset(ggml_backend_dev_buffer_from_host_ptr(
+            ggml_backend_get_device(backend),
+            const_cast<void*>(shared->host_alias),
+            shared->host_alias_size,
+            max_tensor_size));
+        if (!shared->host_buffer)
+            throw std::runtime_error("Failed to map the model weights from host memory.\n");
     }
 
     const int mel_dim = flow.decoder.estimator.mel_dim;
@@ -1489,7 +1469,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
             || tensor == &llm.speech_embedding_weight)
         {
             if (shared->host_alias)
-                ggml_backend_tensor_alloc(shared->mmap_buffer.get(), new_tensor, ggml_get_data(*tensor));
+                ggml_backend_tensor_alloc(shared->host_buffer.get(), new_tensor, ggml_get_data(*tensor));
             else
             {
                 ggml_backend_tensor_alloc(shared->cpu_buffer.get(), new_tensor, cpu_buffer_base);
@@ -1497,7 +1477,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
             }
         }
         else if (shared->host_alias)
-            ggml_backend_tensor_alloc(shared->mmap_buffer.get(), new_tensor, ggml_get_data(*tensor));
+            ggml_backend_tensor_alloc(shared->host_buffer.get(), new_tensor, ggml_get_data(*tensor));
         else
         {
             alloc_device_tensor(new_tensor);

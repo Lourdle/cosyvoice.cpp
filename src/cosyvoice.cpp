@@ -365,6 +365,42 @@ static bool host_zero_copy_eligible(ggml_backend_t backend)
     return props.type == GGML_BACKEND_DEVICE_TYPE_CPU && props.caps.buffer_from_host_ptr;
 }
 
+// Resolve the backend-aligned view of a host buffer that backs the weights in place.
+// The base must be aligned for `ggml_backend_dev_buffer_from_host_ptr()`, and every
+// parsed tensor must fall inside the buffer. The caller buffer is otherwise left as-is.
+static bool host_alias_view(
+    const void* data,
+    size_t size,
+    const gguf_parser& parser,
+    size_t alignment,
+    const void** out_alias,
+    size_t* out_size)
+{
+    if (!data || size == 0 || alignment == 0)
+        return false;
+
+    const auto address = reinterpret_cast<uintptr_t>(data);
+    const size_t pad = (alignment - address % alignment) % alignment;
+    if (pad >= size)
+        return false;
+
+    const auto* base = static_cast<const char*>(data);
+    const auto* alias = base + pad;
+    const auto* end = base + size;
+    for (const auto& tensor : parser.info)
+    {
+        const auto* tensor_data = static_cast<const char*>(tensor.t.data);
+        if (tensor_data < alias || tensor_data > end)
+            return false;
+        if (tensor.nbytes > static_cast<size_t>(end - tensor_data))
+            return false;
+    }
+
+    *out_alias = alias;
+    *out_size = size - pad;
+    return true;
+}
+
 static cosyvoice_context_t cosyvoice_load_impl(
     const void* data,
     size_t size,
@@ -376,26 +412,57 @@ static cosyvoice_context_t cosyvoice_load_impl(
 {
     gguf_parser parser;
     gguf_loader loader(parser, data, size);
-    if (!loader) return nullptr;
+    if (!loader)
+    {
+        // A caller-supplied backend is consumed even when loading fails.
+        ggml_backend_free(backend);
+        return nullptr;
+    }
+
+    ggml_backend_ptr backend_guard(backend ? backend : ggml_backend_init_best());
+    if (!backend_guard)
+        return nullptr;
 
     cosyvoice_context_3* ctx = nullptr;
     try
     {
-        ctx = new cosyvoice_context_3(params,
-            backend ? backend : ggml_backend_init_best()
-        );
+        ctx = new cosyvoice_context_3(params, backend_guard.get());
+        backend_guard.release();
         if (host_zero_copy_eligible(ctx->worker->backend.get()))
         {
+            const void* host_data = nullptr;
+            size_t host_size = 0;
             if (mmap_owner)
             {
                 ctx->shared->mmap = std::move(*mmap_owner);
-                ctx->shared->host_alias = ctx->shared->mmap.data();
-                ctx->shared->host_alias_size = ctx->shared->mmap.size();
+                host_data = ctx->shared->mmap.data();
+                host_size = ctx->shared->mmap.size();
             }
             else if (zero_copy)
             {
-                ctx->shared->host_alias = data;
-                ctx->shared->host_alias_size = size;
+                host_data = data;
+                host_size = size;
+            }
+
+            if (host_data)
+            {
+                const size_t alignment = ggml_backend_buft_get_alignment(
+                    ggml_backend_get_default_buffer_type(ctx->worker->backend.get()));
+
+                const void* alias = nullptr;
+                size_t alias_size = 0;
+                if (host_alias_view(host_data, host_size, parser, alignment, &alias, &alias_size))
+                {
+                    ctx->shared->host_alias = alias;
+                    ctx->shared->host_alias_size = alias_size;
+                    cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, format_pooled(
+                        "weights: using {} bytes in place from host memory\n", alias_size).c_str());
+                }
+                else
+                {
+                    cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN,
+                        "weights: the host buffer cannot be used in place; copying the weights instead.\n");
+                }
             }
         }
 
@@ -434,7 +501,10 @@ static cosyvoice_context_t cosyvoice_load_model_impl(
     if (!params)
     {
         if (!cosyvoice_init_default_model_params(&defaults, sizeof(defaults)))
+        {
+            ggml_backend_free(backend);
             return nullptr;
+        }
         params = &defaults;
     }
 
@@ -448,7 +518,12 @@ cosyvoice_context_t cosyvoice_load_model_ext(
     uint32_t n_threads)
 {
     file_mmap mmap(filename);
-    return mmap ? cosyvoice_load_model_impl(mmap.data(), mmap.size(), params, backend, n_threads, &mmap, false) : nullptr;
+    if (!mmap)
+    {
+        ggml_backend_free(backend);
+        return nullptr;
+    }
+    return cosyvoice_load_model_impl(mmap.data(), mmap.size(), params, backend, n_threads, &mmap, false);
 }
 
 cosyvoice_context_t cosyvoice_load_model_from_memory(
