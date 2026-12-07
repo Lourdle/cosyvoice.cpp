@@ -637,7 +637,7 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 
 从 `dir_path` 加载共享后端库、初始化 ggml 计时、应用内存池环境，并消耗一次性运行时初始化机会。
 
-## COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE / _LLM_USE_FLASH_ATTN / _FLOW_USE_FLASH_ATTN / _LLM_ALLOW_KV_CACHE_FALLBACK / _DIT_ALLOW_KV_CACHE_FALLBACK
+## COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE / _LLM_USE_FLASH_ATTN / _FLOW_USE_FLASH_ATTN / _LLM_ALLOW_KV_CACHE_FALLBACK / _DIT_ALLOW_KV_CACHE_FALLBACK / _LLM_WEIGHT_FUSION / _DIT_WEIGHT_FUSION
 
 ### 语法
 
@@ -647,11 +647,13 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 #define COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN         (1u << 2)
 #define COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK (1u << 3)
 #define COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK (1u << 4)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION           (1u << 5)
+#define COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION           (1u << 6)
 ```
 
 ### 说明
 
-`cosyvoice_model_params_t::flags` 的位位置。每个 bit 对应结构体中的同名布尔位段。bit 5-31 保留，应保持为 0。
+`cosyvoice_model_params_t::flags` 的位位置。每个 bit 对应结构体中的同名布尔位段。bit 7-31 保留，应保持为 0。
 
 ### 取值
 
@@ -660,6 +662,8 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 - `COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN`（bit 2）：`flow_use_flash_attn`。
 - `COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK`（bit 3）：`llm_allow_kv_cache_fallback`。
 - `COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK`（bit 4）：`dit_allow_kv_cache_fallback`。
+- `COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION`（bit 5）：`llm_weight_fusion`。
+- `COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION`（bit 6）：`dit_weight_fusion`。
 
 ## cosyvoice_model_params_t
 
@@ -677,7 +681,9 @@ typedef struct cosyvoice_model_params
             uint32_t flow_use_flash_attn : 1;
             uint32_t llm_allow_kv_cache_fallback : 1;
             uint32_t dit_allow_kv_cache_fallback : 1;
-            uint32_t : 27;
+            uint32_t llm_weight_fusion : 1;
+            uint32_t dit_weight_fusion : 1;
+            uint32_t : 25;
         };
         uint32_t flags;
     };
@@ -709,8 +715,9 @@ typedef struct cosyvoice_model_params
 
 ### 主要字段
 
-- `flags`：`COSYVOICE_MODEL_PARAMS_FLAG_*` 原始位掩码，与五个布尔位段互为别名；bit 5-31 保留，应保持为 0。
+- `flags`：`COSYVOICE_MODEL_PARAMS_FLAG_*` 原始位掩码，与七个布尔位段互为别名；bit 7-31 保留，应保持为 0。
 - `llm_use_flash_attn`、`flow_use_flash_attn`：LLM 和 Flow 的 Flash Attention 开关。
+- `llm_weight_fusion`、`dit_weight_fusion`：当模型权重被拷贝到后端时，分别融合兼容的 LLM attention q/k/v 与 gate/up 权重、以及 DiT attention q/k/v 权重。两者默认开启且相互独立；原地 mmap 加载时不生效。
 - `llm_kv_cache_type`：LLM KV 缓存类型，可为统一枚举值，也可为 `COSYVOICE_MAKE_SEPARATE_KV_CACHE` 打包值。
 - `llm_allow_kv_cache_fallback`：不支持时是否允许回退 KV 类型。
 - `inference_buffer_policy`：推理缓冲策略。
@@ -725,7 +732,7 @@ typedef struct cosyvoice_model_params
 
 ### 备注
 
-五个布尔选项共用一个 32 位字。未来 flags 可使用保留的 bit 5-31；新的非标志字段仍追加在末尾，不引入版本化变体。输出 API 接受 `params_size`，库据此识别调用方结构体版本。
+七个布尔选项共用一个 32 位字。未来 flags 可使用保留的 bit 7-31；新的非标志字段仍追加在末尾，不引入版本化变体。输出 API 接受 `params_size`，库据此识别调用方结构体版本。
 
 ## cosyvoice_init_default_model_params
 
@@ -740,7 +747,7 @@ COSYVOICE_API bool cosyvoice_init_default_model_params(
 
 ### 说明
 
-用库默认值填充 `params`。五个 flag bit 全部启用。
+用库默认值填充 `params`。七个 flag bit 全部启用。
 
 ### 参数
 

@@ -642,7 +642,7 @@ Legacy alias for `cosyvoice_init_runtime()` using `dir_path` as `backend_path`.
 
 Loads backend shared libraries from `dir_path`, initializes ggml timing, applies the memory pool environment, and consumes the one-time runtime initialization.
 
-## COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE / _LLM_USE_FLASH_ATTN / _FLOW_USE_FLASH_ATTN / _LLM_ALLOW_KV_CACHE_FALLBACK / _DIT_ALLOW_KV_CACHE_FALLBACK
+## COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE / _LLM_USE_FLASH_ATTN / _FLOW_USE_FLASH_ATTN / _LLM_ALLOW_KV_CACHE_FALLBACK / _DIT_ALLOW_KV_CACHE_FALLBACK / _LLM_WEIGHT_FUSION / _DIT_WEIGHT_FUSION
 
 ### Syntax
 
@@ -652,12 +652,14 @@ Loads backend shared libraries from `dir_path`, initializes ggml timing, applies
 #define COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN         (1u << 2)
 #define COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK (1u << 3)
 #define COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK (1u << 4)
+#define COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION           (1u << 5)
+#define COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION           (1u << 6)
 ```
 
 ### Description
 
 Bit positions in `cosyvoice_model_params_t::flags`. Each bit aliases the
-corresponding boolean bitfield in the struct. Bits 5-31 are reserved and should
+corresponding boolean bitfield in the struct. Bits 7-31 are reserved and should
 remain zero.
 
 ### Values
@@ -667,6 +669,8 @@ remain zero.
 - `COSYVOICE_MODEL_PARAMS_FLAG_FLOW_USE_FLASH_ATTN` (bit 2): `flow_use_flash_attn`.
 - `COSYVOICE_MODEL_PARAMS_FLAG_LLM_ALLOW_KV_CACHE_FALLBACK` (bit 3): `llm_allow_kv_cache_fallback`.
 - `COSYVOICE_MODEL_PARAMS_FLAG_DIT_ALLOW_KV_CACHE_FALLBACK` (bit 4): `dit_allow_kv_cache_fallback`.
+- `COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION` (bit 5): `llm_weight_fusion`.
+- `COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION` (bit 6): `dit_weight_fusion`.
 
 ## cosyvoice_model_params_t
 
@@ -684,7 +688,9 @@ typedef struct cosyvoice_model_params
             uint32_t flow_use_flash_attn : 1;
             uint32_t llm_allow_kv_cache_fallback : 1;
             uint32_t dit_allow_kv_cache_fallback : 1;
-            uint32_t : 27;
+            uint32_t llm_weight_fusion : 1;
+            uint32_t dit_weight_fusion : 1;
+            uint32_t : 25;
         };
         uint32_t flags;
     };
@@ -716,8 +722,9 @@ Flat parameters used when loading a model. This struct combines the legacy `cosy
 
 ### Key fields
 
-- `flags`: Raw bitmask of `COSYVOICE_MODEL_PARAMS_FLAG_*` values. It aliases the five boolean bitfields; bits 5-31 are reserved and should remain zero.
+- `flags`: Raw bitmask of `COSYVOICE_MODEL_PARAMS_FLAG_*` values. It aliases the seven boolean bitfields; bits 7-31 are reserved and should remain zero.
 - `llm_use_flash_attn`, `flow_use_flash_attn`: Flash-attention toggles for LLM and Flow.
+- `llm_weight_fusion`, `dit_weight_fusion`: Fuse compatible LLM attention q/k/v plus gate/up weights and DiT attention q/k/v weights when the model weights are copied to the backend. Both default to true and are independent; they have no effect on in-place mmap loads.
 - `llm_kv_cache_type`: Requested LLM KV-cache storage type, either unified or packed with `COSYVOICE_MAKE_SEPARATE_KV_CACHE`.
 - `llm_allow_kv_cache_fallback`: Allows fallback to a flash-attention-compatible KV type when unsupported.
 - `inference_buffer_policy`: Strategy for inference-buffer allocation and reuse.
@@ -732,7 +739,7 @@ Flat parameters used when loading a model. This struct combines the legacy `cosy
 
 ### Remarks
 
-The five boolean options share one 32-bit word. Future flags may use reserved bits 5-31; new non-flag fields are appended at the end instead of introducing versioned variants. Output APIs take `params_size` so the library can identify the caller's struct version.
+The seven boolean options share one 32-bit word. Future flags may use reserved bits 7-31; new non-flag fields are appended at the end instead of introducing versioned variants. Output APIs take `params_size` so the library can identify the caller's struct version.
 
 ## cosyvoice_init_default_model_params
 
@@ -747,7 +754,7 @@ COSYVOICE_API bool cosyvoice_init_default_model_params(
 
 ### Description
 
-Fills `params` with the library defaults for `cosyvoice_model_params_t`. All five flag bits are enabled.
+Fills `params` with the library defaults for `cosyvoice_model_params_t`. All seven flag bits are enabled.
 
 ### Parameters
 

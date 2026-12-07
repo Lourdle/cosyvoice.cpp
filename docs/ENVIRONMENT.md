@@ -7,6 +7,8 @@ The runtime library (`cosyvoice`) and its tools read a small set of environment 
 | `COSYVOICE_SIMD_LEVEL` | Library load | Cap the CPU DSP SIMD dispatch tier (x86-64 only) |
 | `COSYVOICE_MAX_WEIGHT_BUFFER_SIZE` | Model load | Override the largest per-buffer weight allocation, in bytes |
 | `COSYVOICE_NO_MMAP_ZEROCOPY` | Model load | Disable using weights zero-copy from the file mapping (CPU backends) |
+| `COSYVOICE_LLM_WEIGHT_FUSION` | Model load | Fuse compatible LLM q/k/v and gate/up weights into larger matrices (0 disables) |
+| `COSYVOICE_DIT_WEIGHT_FUSION` | Model load | Fuse compatible DiT attention q/k/v weights into larger matrices (0 disables) |
 | `COSYVOICE_LOG_VERBOSE` | Logging | Print INFO/DEBUG log output in Release builds |
 | `COSYVOICE_HIFT_PHASE_LOG` | Streaming TTS | Log HiFT streaming frame accounting |
 | `COSYVOICE_DUMP_MEL` | Streaming TTS | Append new mel frames to a file for continuity debugging |
@@ -44,6 +46,16 @@ Read at model load. When a model is loaded from a file, CPU backends use the fil
 
 - Only applies when the active device is the CPU backend and it supports `buffer_from_host_ptr`; GPU loads always copy the weights to the device.
 - While the context is alive the mapped file stays open. On Windows the file is opened with `FILE_SHARE_DELETE`, so it can still be renamed or deleted; the deletion takes effect when the context is released, and the original mapping stays readable until then.
+
+## `COSYVOICE_LLM_WEIGHT_FUSION`
+
+Read at model load. When the LLM weights are copied to the backend, the loader concatenates compatible attention q/k/v projections and MLP gate/up projections into single matrices. Attention fusion uses `qkv` when all three projections share a type; otherwise it selects the first available pair in `qk_v`, `qv_k`, `q_kv` order. Each fused group is evaluated with one matrix multiplication and the individual projections are views into its output; if q/k/v all have distinct types, they remain separate. This is enabled by default when the copy path is used and falls back to separate projections for layouts or types that cannot be fused. The `llm_weight_fusion` model parameter is the primary switch; setting the variable to `0` force-disables fusion, while any other value leaves the parameter unchanged.
+
+Fusion does not apply to CPU loads that use the file mapping in place (`COSYVOICE_NO_MMAP_ZEROCOPY` unset and the CPU backend supports `buffer_from_host_ptr`), because the copy is what makes the concatenated matrix possible. Setting `COSYVOICE_NO_MMAP_ZEROCOPY=1` restores fusion on CPU at the cost of copying the weights once. The loader logs the number of fused groups and the attention layout counts at INFO level when verbose logging is enabled.
+
+## `COSYVOICE_DIT_WEIGHT_FUSION`
+
+Read at model load. Controls the DiT (Flow/CFM estimator) attention projections independently of the LLM. When the DiT weights are copied to the backend, compatible q/k/v projections are concatenated into one matrix and each projection becomes a row view of a single matrix multiplication. The layout rules match the LLM: `qkv` when all three projections share a type, otherwise the first available pair in `qk_v`, `qv_k`, `q_kv` order, leaving unfusable projections separate. The `dit_weight_fusion` model parameter is the primary switch; setting the variable to `0` force-disables DiT fusion, while any other value leaves the parameter unchanged. Fusion is enabled by default on the copy path and is skipped for in-place mmap loads for the same reason as the LLM variant.
 
 ## `COSYVOICE_MAX_WEIGHT_BUFFER_SIZE`
 

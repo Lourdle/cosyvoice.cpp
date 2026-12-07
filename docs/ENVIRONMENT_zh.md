@@ -7,6 +7,8 @@
 | `COSYVOICE_SIMD_LEVEL` | 库加载时 | CPU DSP SIMD 分派层级封顶（仅 x86-64） |
 | `COSYVOICE_MAX_WEIGHT_BUFFER_SIZE` | 模型加载时 | 覆盖单块权重缓冲的最大分配字节数 |
 | `COSYVOICE_NO_MMAP_ZEROCOPY` | 模型加载时 | 关闭从文件映射直接使用权重（CPU 后端） |
+| `COSYVOICE_LLM_WEIGHT_FUSION` | 模型加载时 | 融合兼容的 LLM q/k/v 与 gate/up 权重为更大矩阵（0 关闭） |
+| `COSYVOICE_DIT_WEIGHT_FUSION` | 模型加载时 | 融合兼容的 DiT attention q/k/v 权重为更大矩阵（0 关闭） |
 | `COSYVOICE_LOG_VERBOSE` | 日志 | 在 Release 构建中输出 INFO/DEBUG 日志 |
 | `COSYVOICE_HIFT_PHASE_LOG` | 流式 TTS | 输出 HiFT 流式帧统计日志 |
 | `COSYVOICE_DUMP_MEL` | 流式 TTS | 将新增 mel 帧追加写入文件，用于连续性调试 |
@@ -44,6 +46,16 @@ COSYVOICE_SIMD_LEVEL=avx2 cosyvoice-cli --model model.gguf --prompt-speech promp
 
 - 仅在当前设备为 CPU 后端且支持 `buffer_from_host_ptr` 时生效；GPU 加载始终把权重拷贝到设备。
 - 上下文存活期间映射文件保持打开。Windows 上该文件以 `FILE_SHARE_DELETE` 打开，因此仍可被改名或删除；删除会在上下文释放时生效，在此之前原映射仍可正常读取。
+
+## `COSYVOICE_LLM_WEIGHT_FUSION`
+
+在模型加载时读取。当 LLM 权重被拷贝到后端时，加载器会把兼容的 attention q/k/v 投影与 MLP gate/up 投影拼接成单个矩阵。attention 融合在 q/k/v 类型全部相同时使用 `qkv`，否则按 `qk_v`、`qv_k`、`q_kv` 顺序选择首个可融合组合。每个融合组只执行一次矩阵乘法，各投影取自其输出的视图；若 q/k/v 类型互不相同，则保持独立投影。使用拷贝路径时默认开启；对无法融合的布局或类型回退为独立投影。模型参数 `llm_weight_fusion` 是主开关；将该变量设为 `0` 会强制关闭融合，其他任意值不会改变该参数。
+
+CPU 原地使用文件映射时（未设置 `COSYVOICE_NO_MMAP_ZEROCOPY` 且 CPU 后端支持 `buffer_from_host_ptr`）不会融合，因为需要拷贝才能构造拼接矩阵。设置 `COSYVOICE_NO_MMAP_ZEROCOPY=1` 可在 CPU 上恢复融合，代价是权重会被拷贝一次。启用 verbose 日志时，加载器会以 INFO 级别输出融合组数量及各 attention 布局的组数。
+
+## `COSYVOICE_DIT_WEIGHT_FUSION`
+
+在模型加载时读取。独立于 LLM 控制 DiT（Flow/CFM estimator）的 attention 投影。当 DiT 权重被拷贝到后端时，兼容的 q/k/v 投影会被拼接成单个矩阵，各投影取自同一次矩阵乘法输出的行视图。布局规则与 LLM 相同：q/k/v 类型全部相同时使用 `qkv`，否则按 `qk_v`、`qv_k`、`q_kv` 顺序选择首个可融合组合，无法融合的投影保持独立。模型参数 `dit_weight_fusion` 是主开关；将该变量设为 `0` 会强制关闭 DiT 融合，其他任意值不会改变该参数。拷贝路径下默认开启；与 LLM 变体相同，原地 mmap 加载时不会融合。
 
 ## `COSYVOICE_MAX_WEIGHT_BUFFER_SIZE`
 
