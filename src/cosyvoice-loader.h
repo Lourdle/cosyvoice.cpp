@@ -91,12 +91,15 @@ struct gguf_loader : gguf_metadata_loader
     };
 
     ggml_context* ggml_ctx = nullptr;
+    bool parsed = false;
 
     gguf_loader(gguf_parser& parser, const void* data, size_t size) :
         gguf_metadata_loader(parser),
         ggml_ctx(nullptr)
     {
-        parser.parse(static_cast<const uint8_t*>(data), size, &ggml_ctx);
+        parsed = parser.parse(static_cast<const uint8_t*>(data), size, &ggml_ctx);
+        if (!parsed)
+            close();
     }
     gguf_loader(const gguf_loader&) = delete;
     gguf_loader(gguf_loader&&) = delete;
@@ -111,6 +114,8 @@ struct gguf_loader : gguf_metadata_loader
             ggml_ctx = nullptr;
         }
     }
+
+    explicit operator bool() const { return parsed; }
 
     operator ggml_context* () const { return ggml_ctx; }
 
