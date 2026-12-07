@@ -10,7 +10,7 @@ configure time and are not run by a plain `ctest`.
 
 ```sh
 cmake -S . -B build -DCOSYVOICE_BUILD_TESTS=ON
-cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete
+cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete test-memory-zerocopy
 ```
 
 The executables land in `build/bin/<config>/` next to the shared library they
@@ -244,6 +244,26 @@ build/bin/test-mmap-zerocopy /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU prompt_spe
 It also prints the `parameters` memory usage of both loads; the zero-copy load
 reports at least the size of the model file because the mapping backs the
 weights. Only CPU backends use the zero-copy path, so pass `CPU` as the backend.
+
+## `test-memory-zerocopy`
+
+Regression for using a caller-owned in-memory model buffer in place on CPU
+backends. It reads the model file into memory at an intentionally unaligned
+offset and loads it twice through `cosyvoice_load_model_from_memory()` - once
+with `zero_copy` set and once with the copy path - and requires bit-identical
+audio for the same text and seed. The unaligned offset checks that the loader
+aligns the weight view instead of aborting on the backend alignment assert.
+
+```sh
+build/bin/test-memory-zerocopy /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU prompt_speech.gguf "你好。"
+```
+
+It also prints the `parameters` memory usage of both loads; on CPU with the
+zero-copy path active the first load reports at least the size of the in-memory
+buffer (the buffer backs the weights) and more than the copy path. Other
+backends, and runs with `COSYVOICE_NO_MMAP_ZEROCOPY` set, fall back to copying,
+so only the audio comparison applies there. The buffer must stay alive until the
+context is freed, which the test does; it does not need to be aligned.
 
 ## `test-mmap-delete`
 
