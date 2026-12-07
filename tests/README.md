@@ -1,4 +1,4 @@
-# Tests
+﻿# Tests
 
 Model-backed tests that exercise the runtime directly, without the HTTP server.
 They load a CosyVoice 3 GGUF model (and, for TTS, a `prompt_speech.gguf`) from
@@ -10,7 +10,7 @@ configure time and are not run by a plain `ctest`.
 
 ```sh
 cmake -S . -B build -DCOSYVOICE_BUILD_TESTS=ON
-cmake --build build --config Release --target test-llm-graph-reuse test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete
+cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete
 ```
 
 The executables land in `build/bin/<config>/` next to the shared library they
@@ -21,7 +21,7 @@ load (`cosyvoice`, `ggml`, and the backend DLLs).
 - A CosyVoice 3 model in GGUF format (e.g. `CosyVoice3-2512_F32.gguf` or a
   quantized variant such as `CosyVoice3-2512_Q4_K_M.gguf`).
 - A `prompt_speech.gguf` produced by the frontend export / `--prompt-speech-output`
-  flow (only for `test-tts-stream`).
+  flow (only for `test-tts-stream` and `test-dit-weight-fusion`).
 - A backend that supports the model. `CUDA0` for NVIDIA GPUs, `CPU`, or `MTL0`
   on Apple Silicon. Use the name printed by the backend registry at startup if
   unsure.
@@ -41,6 +41,77 @@ build/bin/test-llm-graph-reuse /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU
 The test fails if a reused graph changes the next-token distribution by more
 than the allowed backend rounding tolerance. In particular, it catches the
 unprotected `emb_pos` tensor being overwritten after its first use.
+
+## `test-llm-weight-fusion`
+
+Regression for LLM weight fusion. It loads the model twice, runs a full LLM
+forward pass with fusion disabled and enabled, and compares the logits. It then
+compares the probabilities from incremental decoding, prefill-logits, and
+KV-cache prefill followed by decode. The test sets
+`COSYVOICE_NO_MMAP_ZEROCOPY=1` so the CPU path copies the weights and can
+exercise the fused attention and gate/up layouts. It also checks that the
+enabled run reported fused weight groups. Pass the optional fourth argument to
+require a specific attention layout (`qkv`, `qk_v`, `qv_k`, or `q_kv`) and verify
+that only that layout was fused. Set `COSYVOICE_LOG_VERBOSE=1` to see the
+loader's fusion summary.
+
+```sh
+build/bin/test-llm-weight-fusion CosyVoice3-2512_Q4_K_M.gguf CPU qk_v
+build/bin/test-llm-weight-fusion CosyVoice3-2512_Q5_K_S.gguf CPU qkv
+build/bin/test-llm-weight-fusion CosyVoice3-2512_F32.gguf CPU qkv
+```
+
+The test fails if the two logit buffers differ by more than the allowed
+backend rounding tolerance. Quantized models select the available attention
+layout from the q/k/v tensor types. The bundled Q4_K_M profile produces `qk_v`,
+Q5_K_S produces `qkv`; `qv_k` and `q_kv` models can be generated from the F32
+model with a tensor map that keeps one projection at a different type:
+
+```sh
+printf '%s\n' '{"layers\\..*\\.self_attn\\.k_proj\\.weight":"Q8_0"}' > qv_k.json
+printf '%s\n' '{"layers\\..*\\.self_attn\\.q_proj\\.weight":"Q8_0"}' > q_kv.json
+build/bin/quantize -f CosyVoice3-2512_F32.gguf -o CosyVoice3-2512_Q5_1_qv_k.gguf -t Q5_1 -M qv_k.json
+build/bin/quantize -f CosyVoice3-2512_F32.gguf -o CosyVoice3-2512_Q5_1_q_kv.gguf -t Q5_1 -M q_kv.json
+build/bin/test-llm-weight-fusion CosyVoice3-2512_Q5_1_qv_k.gguf CPU qv_k
+build/bin/test-llm-weight-fusion CosyVoice3-2512_Q5_1_q_kv.gguf CPU q_kv
+```
+
+`Q5_1` is used as the default type because `ne0=896` is not divisible by the
+K-block sizes; the mapped projection uses `Q8_0` to make its type distinct.
+F32 models exercise the fully fused attention path.
+
+## `test-dit-weight-fusion`
+
+Regression for DiT attention weight fusion. It loads the model twice with
+`llm_weight_fusion = false` and only `dit_weight_fusion` toggled, runs the same
+fixed token sequence and prompt speech through `cosyvoice_token2wav`, and compares
+the block-0 attention projections, the estimator output of the first diffusion step,
+and the resulting waveform. The projection check captures the scheduler output of
+the first DiT block and verifies that each packed q/k/v row slice matches the
+corresponding separate projection.
+
+```sh
+build/bin/test-dit-weight-fusion CosyVoice3-2512_Q4_K_M.gguf CPU prompt_speech.gguf qk_v
+build/bin/test-dit-weight-fusion CosyVoice3-2512_Q5_K_S.gguf CPU prompt_speech.gguf qkv
+build/bin/test-dit-weight-fusion CosyVoice3-2512_Q5_1_qv_k.gguf CPU prompt_speech.gguf qkv
+build/bin/test-dit-weight-fusion CosyVoice3-2512_Q5_1_q_kv.gguf CPU prompt_speech.gguf qkv
+build/bin/test-dit-weight-fusion CosyVoice3-2512_F32.gguf CPU prompt_speech.gguf qkv
+```
+
+The optional fourth argument is the DiT attention layout expected in the fusion
+log (`qkv`, `qk_v`, `qv_k`, or `q_kv`). DiT layouts depend on the attention
+weight types, not on the LLM layout: the bundled Q4_K_M model produces `qk_v`
+because q/k use Q4_K and V uses Q6_K, while Q5_K_S and all F16/F32 DiT variants
+produce `qkv` even when the LLM uses a different layout.
+
+On CPU the fused and separate projections, the estimator output, and the final
+waveforms are bit-identical. A backend may choose a different matrix-multiplication
+kernel once the output width changes, so on other backends the test requires the
+block-0 projections to agree to `1e-3` and the estimator output to agree within
+`5%` relative, and it does not assert waveform equality: the diffusion sampler and
+the HiFT vocoder amplify a last-place projection difference into an
+audible-scale waveform difference. Backends that keep an exact block-0 projection
+(for example CUDA with F32 weights) are still checked for an exact waveform.
 
 ## `test-tts-stream`
 
