@@ -88,6 +88,20 @@ int run_phase(const options& opt, const char* name, bool dit_offload)
         return 2;
     }
 
+    // A short utterance can hit the default max token-to-text ratio before the
+    // stream ends, which completes the job without offloading the LLM cache.
+    // Raise the cap so the balanced phase always exercises the offload path.
+    cosyvoice_generation_config_t generation = {};
+    cosyvoice_get_generation_config(ctx, &generation);
+    if (generation.max_token_text_ratio < 200.0f)
+        generation.max_token_text_ratio = 200.0f;
+    if (!cosyvoice_set_generation_config(ctx, &generation))
+    {
+        std::fprintf(stderr, "%s: failed to raise max_token_text_ratio\n", name);
+        cosyvoice_free(ctx);
+        return 2;
+    }
+
     const cosyvoice_prompt_speech_t ps = cosyvoice_prompt_speech_load_from_file(opt.prompt_speech);
     cosyvoice_prompt_t prompt = ps ? cosyvoice_prompt_init_from_prompt_speech(ctx, ps) : nullptr;
     if (ps) cosyvoice_prompt_speech_free(ps);

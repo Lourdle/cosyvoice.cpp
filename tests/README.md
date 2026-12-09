@@ -59,8 +59,10 @@ build/bin/test-llm-graph-reuse /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU
 ```
 
 The test fails if a reused graph changes the next-token distribution by more
-than the allowed backend rounding tolerance. In particular, it catches the
-unprotected `emb_pos` tensor being overwritten after its first use.
+than the allowed backend rounding tolerance, or if the top token changes. CPU
+uses a tight bound; GPU backends use a looser bound because prefill and
+single-token decode select different matmul kernels. In particular, it catches
+the unprotected `emb_pos` tensor being overwritten after its first use.
 
 ## `test-llm-weight-fusion`
 
@@ -143,6 +145,9 @@ up with the full render, and saves both to wav so they can be compared by ear.
 The tool exists mainly to check streaming seams (chunk boundaries) without
 starting the HTTP server: it prints the per-chunk sizes, the sample step across
 every seam, and the RMS/max deviation from the non-streaming reference.
+
+A streaming chunk with fewer mel frames than the HiFT overlap window is kept in
+the cache and vocoded with the next chunk, so small chunks stay safe.
 
 ### Usage
 
@@ -232,7 +237,9 @@ build/bin/test-kv-offload /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU prompt_speech
 ```
 
 The model is loaded twice (once per phase), so the DiT KV cache length and the
-LLM sequence length are kept small; it prints `PASS` on success.
+LLM sequence length are kept small. It raises `max_token_text_ratio` so even a
+short input reaches the offload path instead of truncating; it prints `PASS` on
+success.
 
 ## `test-llm-prefill-stop`
 
@@ -263,7 +270,8 @@ build/bin/test-mmap-zerocopy /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU prompt_spe
 
 It also prints the `parameters` memory usage of both loads; the zero-copy load
 reports at least the size of the model file because the mapping backs the
-weights. Only CPU backends use the zero-copy path, so pass `CPU` as the backend.
+weights. Only CPU backends use the zero-copy path, so pass `CPU` as the backend;
+the test exits with code 2 for any other backend.
 
 ## `test-memory-zerocopy`
 

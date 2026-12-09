@@ -159,6 +159,22 @@ int tool_entry(int argc, char** argv)
         return 2;
     }
 
+    // File-backed zero-copy weights are a host feature: non-CPU backends always
+    // copy the tensors to their device buffers, so the premise does not apply.
+    ggml_backend_t probe = ggml_backend_init_by_name(opt.device, nullptr);
+    if (!probe)
+    {
+        std::fprintf(stderr, "backend %s unavailable\n", opt.device);
+        return 2;
+    }
+    const bool cpu_backend = ggml_backend_dev_type(ggml_backend_get_device(probe)) == GGML_BACKEND_DEVICE_TYPE_CPU;
+    ggml_backend_free(probe);
+    if (!cpu_backend)
+    {
+        std::fprintf(stderr, "test-mmap-zerocopy needs a CPU backend (zero-copy mmap weights are host-only)\n");
+        return 2;
+    }
+
     cosyvoice_init_runtime(nullptr, 0);
 
     set_env("COSYVOICE_NO_MMAP_ZEROCOPY", nullptr);
