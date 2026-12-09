@@ -852,12 +852,6 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
             kv_cache->cur_len += static_cast<uint32_t>(position_ids->ne[0]);
     worker->stage_round.mel_ms += mel_mark.elapsed_ms();
 
-    const stage_mark hift_mark;
-    if (!invoke_stage_callback(COSYVOICE_STAGE_HIFT_BEGIN, 0))
-    {
-        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, "token2wav cancelled before the HiFT vocoder.\n");
-        return false;
-    }
     ggml_reset(ctx0.get());
     ggml_backend_sched_reset(sched.get());
     gf = new_cgraph(ctx0.get());
@@ -876,6 +870,23 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     // over the full accumulated mel, so the frame-rate rad cumsum starts from
     // zero and continues the previous chunks' phase by construction — the
     // reference implementation relies on the same property.
+    //
+    // A non-finalized HiFT graph trims its causal overlap from both ends, so it
+    // needs at least one full overlap window of mel. Shorter chunks keep their
+    // mel cached and emit nothing; the next chunk re-renders from the origin.
+    if (streaming && !finalize && speech_feat->ne[0] < shared->hift_overlap)
+    {
+        result->data = nullptr;
+        result->length = 0;
+        return true;
+    }
+
+    const stage_mark hift_mark;
+    if (!invoke_stage_callback(COSYVOICE_STAGE_HIFT_BEGIN, 0))
+    {
+        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, "token2wav cancelled before the HiFT vocoder.\n");
+        return false;
+    }
     auto [generated_speech, noise] = hift.build_cgraph(ctx0.get(), speech_feat, finalize, nullptr);
     ggml_build_forward_expand(gf, generated_speech);
     set_graph_backends(gf, sched.get(), backend.get(), cpu_backend.get(), op_caps);
