@@ -1741,12 +1741,21 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         // owns its own buffers, so walk the workers through set_worker_no()
         // and restore the previous selection afterwards.
         const auto worker_no = get_worker_no();
+        bool reserved = true;
         for (uint32_t i = 0; i != shared->params.n_workers; ++i)
         {
             set_worker_no(i);
-            reserve_token2wav_sched(static_cast<uint32_t>(sched_reserve_frames));
+            if (!reserve_token2wav_sched(static_cast<uint32_t>(sched_reserve_frames)))
+            {
+                reserved = false;
+                break;
+            }
         }
         set_worker_no(worker_no);
+        if (!reserved)
+            throw std::runtime_error(format_pooled(
+                "sched reserve failed for {} mel frames; lower COSYVOICE_SCHED_RESERVE/--sched-reserve or free memory before loading.\n",
+                sched_reserve_frames).c_str());
     }
 
     ggml_backend_synchronize(backend);

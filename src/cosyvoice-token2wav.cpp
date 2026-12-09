@@ -211,7 +211,17 @@ bool cosyvoice_model_3::reserve_token2wav_sched(uint32_t frames)
         token2wav_need = std::max(token2wav_need, token2wav_before);
 
     if (!cv3_worker->token2wav_buffer || token2wav_need > token2wav_before)
-        reset_shared_buffer(ggml_backend_buft_alloc_buffer(buft, token2wav_need));
+    {
+        auto* new_buffer = ggml_backend_buft_alloc_buffer(buft, token2wav_need);
+        if (!new_buffer)
+        {
+            ok = false;
+            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_ERROR,
+                "sched reserve: failed to allocate the token2wav buffer.\n");
+        }
+        else
+            reset_shared_buffer(new_buffer);
+    }
 
     // The streaming mel cache grows every chunk; reserve the worst-case
     // capacity once so the per-chunk resize never reallocates.
