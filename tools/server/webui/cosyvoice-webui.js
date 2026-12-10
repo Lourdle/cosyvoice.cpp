@@ -359,9 +359,14 @@ function updateModelUI() {
         const ditFusion = statusData.dit_weight_fusion !== undefined ? (statusData.dit_weight_fusion ? 'yes' : 'no') : '?';
         const strictSeed = statusData.strict_seed !== undefined ? (statusData.strict_seed ? 'yes' : 'no') : '?';
         const steps = statusData.diffusion_steps != null ? statusData.diffusion_steps : '?';
+        const schedFrames = statusData.sched_reserve_frames || 0;
+        const schedReserve = schedFrames > 0
+            ? schedFrames + ' frames' + (statusData.sched_reserve_mib != null ? ' (' + Number(statusData.sched_reserve_mib).toFixed(1) + ' MiB)' : '')
+            : 'off';
         els['model-loaded-info'].innerHTML = '<b>' + escapeHtml(arch) + '</b><br>'
             + 'KV Cache: K=' + kv_k + ', V=' + kv_v + '<br>'
             + 'Buffer Policy: ' + buf + '<br>'
+            + 'Sched Reserve: ' + schedReserve + '<br>'
             + 'Max LLM Length: ' + mll + '<br>'
             + 'LLM Flash Attn: ' + llmFattn + '<br>'
             + 'Flow Flash Attn: ' + flowFattn + '<br>'

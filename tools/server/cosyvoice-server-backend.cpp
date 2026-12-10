@@ -771,6 +771,10 @@ int cosyvoice_server_backend_run(server_runtime& runtime)
         print_info_log(runtime.log_level, "  flow_use_flash_attn: %s\n", ap.flow_use_flash_attn ? "yes" : "no");
         print_info_log(runtime.log_level, "  llm_weight_fusion  : %s\n", ap.llm_weight_fusion ? "yes" : "no");
         print_info_log(runtime.log_level, "  dit_weight_fusion  : %s\n", ap.dit_weight_fusion ? "yes" : "no");
+        if (ap.sched_reserve_frames != 0)
+            print_info_log(runtime.log_level, "  sched_reserve      : %s\n",
+                std::format("{} per worker (--sched-reserve off disables)",
+                    describe_sched_reserve(runtime.model_slots.front().get(), ap.sched_reserve_frames)).c_str());
     }
     if (runtime.has_seed)
         print_info_log(runtime.log_level, "  seed_strategy      : server default=%u, request override allowed\n", runtime.seed);

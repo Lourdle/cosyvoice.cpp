@@ -444,6 +444,16 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
             if (arch && *arch)
                 json += ",\"model_arch\":\"" + std::string(arch) + "\"";
             json += std::format(",\"diffusion_steps\":{}", cosyvoice_get_diffusion_steps(runtime.model_slots.front().get()));
+            json += std::format(",\"sched_reserve_frames\":{}", actual_params.sched_reserve_frames);
+            if (actual_params.sched_reserve_frames != 0)
+            {
+                cosyvoice_memory_usage_t mem = {};
+                cosyvoice_get_memory_usage(runtime.model_slots.front().get(), &mem);
+                json += std::format(",\"sched_reserve_mib\":{:.1f}",
+                    bytes_to_mib(mem.buffers + mem.cpu_buffers + mem.token2wav));
+            }
+            else
+                json += ",\"sched_reserve_mib\":0";
         }
 #if !defined(COSYVOICE_NO_FRONTEND)
         bool fe_avail = runtime.frontend_ctx ? true : false;
@@ -1295,8 +1305,11 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         {
             cosyvoice_model_params_t p;
             cosyvoice_get_model_params(loaded_ctx, &p, sizeof(p));
+            const auto sched_info = p.sched_reserve_frames == 0
+                ? std::string()
+                : std::format(", sched reserve: {}", describe_sched_reserve(loaded_ctx, p.sched_reserve_frames));
             log_message(runtime.log_level, server_log_level::concise, "WEBUI",
-                "Model loaded: %s (arch=%s, backend=%s, threads=%u, kv_cache_type=%s, buffer=%s, max_llm_len=%u, steps=%d)",
+                "Model loaded: %s (arch=%s, backend=%s, threads=%u, kv_cache_type=%s, buffer=%s, max_llm_len=%u, steps=%d)%s",
                 model_path.c_str(),
                 cosyvoice_get_architecture(loaded_ctx) ? cosyvoice_get_architecture(loaded_ctx) : "?",
                 backend_type.c_str(),
@@ -1304,7 +1317,8 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
                 kv_cache_type_to_string(p.llm_kv_cache_type).c_str(),
                 inference_buffer_policy_to_string(p.inference_buffer_policy),
                 p.n_max_seq,
-                cosyvoice_get_diffusion_steps(loaded_ctx));
+                cosyvoice_get_diffusion_steps(loaded_ctx),
+                sched_info.c_str());
         }
 
         // Set served model name
