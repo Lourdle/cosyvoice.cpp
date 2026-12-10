@@ -6,6 +6,8 @@ Streaming TTS delivers audio chunks incrementally via a callback function as the
 
 Streaming is enabled via `--stream` flag on CLI/server. Chunk granularity is controlled by `--chunk-tokens`.
 
+With very small `--chunk-tokens` values, the HiFT vocoder needs at least one full overlap window of mel frames before it can emit audio. Shorter chunks are kept in the streaming cache and rendered with the next chunk, so the first callback can arrive a little later while the output stays continuous.
+
 ## DiT KV Cache
 
 Each chunk runs the DiT's diffusion steps (10 by default) — without caching, every step of every new chunk recomputes attention over the whole sequence emitted so far. The **DiT KV cache** keeps the attention key/values of already-emitted positions **per diffusion step** (each step has its own cache slot), so a new chunk only computes its fresh positions: every cached position is processed once per step, then reused by all later chunks.

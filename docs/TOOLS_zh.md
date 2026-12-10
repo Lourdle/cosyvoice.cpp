@@ -243,7 +243,7 @@ WebUI 是一个现代化的单页应用，提供以下功能：
 #### 模型管理
 - **运行时加载模型**：输入 `.gguf` 文件路径，选择后端和线程数，点击「Load Model」加载。
 - **卸载模型**：释放模型内存，无需重启服务端；若有正在进行的合成会先停止并等待在途请求结束。
-- **参数配置**：LLM/DiT KV cache 类型、buffer 策略、最大 LLM 长度、Flash Attention 开关、DiT KV cache 槽位数——可在加载前配置。
+- **参数配置**：LLM/DiT KV cache 类型、buffer 策略、最大 LLM 长度、Flash Attention 与权重融合开关、DiT KV cache 槽位数——可在加载前配置。
 - **严格 seed 模式**：在 Advanced Model Config 面板中切换严格 seed 遵循（相同 sampler seed 生成完全一致的音频）；初始值反映服务端 `--strict-seed`，在下一次加载模型时生效。
 - **动态后端选择**：启动时自动探测可用的 GGML 后端（Auto / CPU / CUDA / Vulkan / Metal）。
 
@@ -322,6 +322,8 @@ WebUI 是一个现代化的单页应用，提供以下功能：
 |------|------|
 | `--max-llm-len <value>` | LLM 最大序列长度，默认 `4096`。 |
 | `--threads, -j <value>` | CPU 线程数，默认 `0`（硬件并发数）。 |
+| `--memory-pool <size>` | 预分配进程级 C++ 容器内存池。支持字节数或 `K`/`M`/`G` 后缀（例如 `64MiB`）；`0` 禁用。默认 `0`（或 `COSYVOICE_MEMORY_POOL_BYTES`，有效时优先）。 |
+| `--sched-reserve <frames\|auto\|off>` | 在模型加载时为最坏 mel 长度预留 Flow 调度器与中间缓冲。`auto`/`0` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会截断到该上限；`off` 关闭。默认在 API 模式下为 `auto`，WebUI 模式下关闭（或 `COSYVOICE_SCHED_RESERVE`，有效时优先）。预留失败会导致模型加载失败。配置了 DiT KV cache 时跳过。 |
 | `--concurrency, -c <value>` | 并发请求槽数，默认 `1`（仅 API 模式；WebUI 模式始终为单槽）。 |
 | `--inference-buffer-policy <shared\|balanced\|dedicated>` | 推理缓冲区策略，默认 `dedicated`。 |
 | `--llm-kv-cache-type <f32\|f16\|bf16\|f8_e4m3\|q8_0\|q5_1\|q5_0\|q4_1\|q4_0\|k=<type>,v=<type>[,fallback=<type>]>` | LLM KV cache 类型。单一类型（如 `q8_0`）为 K 和 V 使用相同格式。默认 `k=q8_0,v=q4_0,fallback=q8_0`。 |
@@ -334,6 +336,8 @@ WebUI 是一个现代化的单页应用，提供以下功能：
 | `--diffusion-steps <value>` | 每个 chunk 的流匹配扩散步数。`0`/负数使用模型的 `decoder.diffusion_steps` 元数据（默认 `10`）；上限裁剪到 `50`。 |
 | `--llm-flash-attn <0\|1>` | 启用/禁用 LLM Flash Attention。默认 `1`（启用）。 |
 | `--flow-flash-attn <0\|1>` | 启用/禁用 Flow/DiT Flash Attention。默认 `1`（启用）。 |
+| `--llm-weight-fusion <0\|1>` | 启用/禁用 LLM 注意力与 gate/up 权重融合。默认 `1`（启用）。 |
+| `--dit-weight-fusion <0\|1>` | 启用/禁用 DiT 注意力权重融合。默认 `1`（启用）。 |
 | `--stream` | 默认对所有请求启用流式 TTS（WebUI 和 API 模式均生效）。 |
 | `--chunk-tokens <value>` | 每个流式块的 token 数。chunk 越小，首包延迟越低，但上下文调度开销越大，RTF 越高；chunk 越大，RTF 越低，但首包延迟越高。默认：模型定义（因模型而异）。 |
 | `--seed <value>` | 默认随机种子（当请求未传 seed 时使用）。 |
@@ -431,6 +435,8 @@ WebUI 暴露以下 REST 接口，由前端 JavaScript 调用：
   "buffer_policy": "dedicated",
   "llm_use_flash_attn": true,
   "flow_use_flash_attn": true,
+  "llm_weight_fusion": true,
+  "dit_weight_fusion": true,
   "model_arch": "cosyvoice3-2512",
   "diffusion_steps": 10,
   "frontend_available": false,
@@ -519,6 +525,8 @@ JSON 请求体：
 {
   "max_llm_len": 4096,
   "strict_seed_mode": true,
+  "default_llm_weight_fusion": true,
+  "default_dit_weight_fusion": true,
   "temperature": 1.0,
   "top_k": 50,
   "top_p": 0.9,
@@ -542,7 +550,7 @@ DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反�
 运行时加载模型。JSON 请求体：
 ```json
 {
-  "model_path": "/data/models/cosyvoice-3.gguf",
+  "model": "/data/models/cosyvoice-3.gguf",
   "backend": "auto",
   "n_threads": 8,
   "max_llm_len": 4096,
@@ -551,6 +559,8 @@ DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反�
   "v_cache_type": "q4_0",
   "llm_use_flash_attn": true,
   "flow_use_flash_attn": true,
+  "llm_weight_fusion": true,
+  "dit_weight_fusion": true,
   "strict_seed_mode": true,
   "dit_kv_cache_type": "k=q8_0,v=q4_0,fallback=q8_0",
   "dit_kv_fixed_slots": 0,
@@ -565,6 +575,8 @@ DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反�
 
 其他字段：
 - `llm_use_flash_attn`、`flow_use_flash_attn`：`true`/`false`，Flash Attention 开关。
+- `llm_weight_fusion`、`dit_weight_fusion`：`true`/`false`，注意力权重融合开关。缺省为服务端 `--llm-weight-fusion` / `--dit-weight-fusion` 的值；加载时的生效值通过 `GET /status`（`llm_weight_fusion`、`dit_weight_fusion`）返回，`GET /model/defaults` 则以 `default_llm_weight_fusion` / `default_dit_weight_fusion` 返回服务端默认值。该标志在加载时固定——修改需卸载并重新加载模型。
+- 调度器预留不是请求字段：WebUI 加载模型时继承服务端启动时设置的进程级 `--sched-reserve`（或 `COSYVOICE_SCHED_RESERVE`）。WebUI 模式默认不预留，需传入该选项（或有效的 `COSYVOICE_SCHED_RESERVE`）才会启用。预留无法满足时加载失败并返回错误。
 - `strict_seed_mode`：`true`/`false`，严格 seed 遵循开关（相同 sampler seed 生成完全一致的音频）。缺省为服务端 `--strict-seed` 的值；生效值通过 `GET /model/defaults`（`strict_seed_mode`）与 `GET /status`（`strict_seed`）返回。该标志在加载时固定——修改需卸载并重新加载模型。
 - `dit_kv_cache_type`：DiT KV cache 类型（格式同 `k_cache_type`）。
 - `dit_kv_fixed_slots`：固定 DiT KV cache 槽位数（0 = 禁用）。每个固定步独占一个设备槽位，映射到扩散步尾部。
@@ -882,6 +894,8 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 - `--strict-seed <0|1>`：严格保证相同 sampler seed 生成完全一致的音频，代价是多一次较小的 prefill 通道；关闭后 prefill 略快，但不再严格保证 seed 可复现。默认 `1`（启用）。
 - `--max-llm-len <value>`：LLM 最大输入 token 数（`n_max_seq`），默认 `4096`，必须为正整数。
 - `--threads, -j <value>`：模型推理使用的 CPU 线程数，必须是无符号 32 位整数；默认 `0`（使用当前硬件并发数）。
+- `--memory-pool <size>`：为内部 C++ 容器预分配进程级内存池。接受字节数或 `K`/`M`/`G` 二进制后缀（如 `64MiB`）；`0` 关闭。默认 `0`（或 `COSYVOICE_MEMORY_POOL_BYTES` 环境变量，有效值时优先）。在运行时初始化时生效（早于模型加载）；`--list-backends` 与 `--frontend-only` 下忽略。
+- `--sched-reserve <frames|auto|off>`：在模型加载时为最坏 mel 长度预留 Flow 调度器与中间缓冲。`auto`/`0` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会截断到该上限；`off` 关闭预留。默认关闭（或 `COSYVOICE_SCHED_RESERVE` 环境变量，有效时优先）。仅在加载模型时生效；`--list-backends` 与 `--frontend-only` 下忽略。预留失败会导致模型加载失败；配置了 DiT KV cache 时跳过预留。
 - `--llm-kv-cache-type <f32|f16|bf16|f8_e4m3|q8_0|q5_1|q5_0|q4_1|q4_0|k=<type>,v=<type>[,fallback=<type>]>`：LLM KV cache 类型。单一类型（如 `q8_0`）为 K 和 V 使用相同格式。可使用独立 K/V 类型（如 `k=q8_0,v=q4_0`）指定不同格式。默认 `k=q8_0,v=q4_0,fallback=q8_0`。16 位存储优先用 `f16`（尾数更多、后端支持更广）；仅当模型激活值过大导致 `f16` 溢出时才用 `bf16`，以精度换取 fp32 级动态范围。
 - `--inference-buffer-policy <shared|balanced|dedicated>`：推理缓冲区策略。仅在交互模式下生效；非交互模式始终使用 `shared` 以最小化内存占用并获得最快的单次合成速度。默认 `dedicated`。
 - `--mode <zero-shot|instruct|cross-lingual>`：TTS 模式。默认按 `--instruction` 自动判定。
@@ -897,6 +911,8 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 - `--chunk-tokens <value>`：每个流式块的 token 数（仅交互模式）。chunk 越小，首包延迟越低，但上下文调度开销越大，RTF 越高；chunk 越大，RTF 越低，但首包延迟越高。默认：模型定义。
 - `--llm-flash-attn <0|1>`：启用/禁用 LLM Flash Attention。默认 `1`（启用）。
 - `--flow-flash-attn <0|1>`：启用/禁用 Flow/DiT Flash Attention。默认 `1`（启用）。
+- `--llm-weight-fusion <0|1>`：启用/禁用兼容的 LLM attention q/k/v 与 gate/up 权重融合。默认 `1`（启用）。仅在加载模型时生效；`--frontend-only` 与 `--list-backends` 下忽略。CPU 原地加载时跳过融合；参见 `COSYVOICE_NO_MMAP_ZEROCOPY`。`COSYVOICE_LLM_WEIGHT_FUSION=0` 仍会强制禁用。
+- `--dit-weight-fusion <0|1>`：启用/禁用兼容的 DiT attention q/k/v 权重融合。默认 `1`（启用）。仅在加载模型时生效；`--frontend-only` 与 `--list-backends` 下忽略。CPU 原地加载时跳过融合；参见 `COSYVOICE_NO_MMAP_ZEROCOPY`。`COSYVOICE_DIT_WEIGHT_FUSION=0` 仍会强制禁用。
 
 采样覆盖参数：
 - `--temperature <value>`：采样温度，必须 `> 0`。
@@ -952,7 +968,7 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 - 常规 TTS 必填：`--model`、`--text`、`--output`，以及一个提示源（`--prompt-speech` 或前端输入）。
 - `--frontend-only` 必填：`--speech-tokenizer`、`--campplus`、音频输入、`--prompt-speech-output`。
 - 可选参数默认值来自 CLI 或模型元数据：
-  - CLI 默认：`--speed=1.0`、`--max-llm-len=4096`、`--threads=0`（硬件并发数）、`--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`、`--mode=auto`。
+  - CLI 默认：`--speed=1.0`、`--max-llm-len=4096`、`--threads=0`（硬件并发数）、`--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`、`--mode=auto`、`--memory-pool=0`（或 `COSYVOICE_MEMORY_POOL_BYTES`）、`--sched-reserve=off`（或 `COSYVOICE_SCHED_RESERVE`）、`--llm-weight-fusion=1`、`--dit-weight-fusion=1`。
   - 采样默认（`temperature/top_k/top_p/win_size/tau_r/token-text ratio`）来自模型配置，未传参数时不变。
 
 ## CLI 快速索引
@@ -974,6 +990,8 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 | `--speed` | `1.0` | CLI |
 | `--max-llm-len` | `4096` | CLI |
 | `--threads` | `0`（硬件并发数） | CLI |
+| `--memory-pool` | `0`（或 `COSYVOICE_MEMORY_POOL_BYTES`） | CLI |
+| `--sched-reserve` | 关闭（或 `COSYVOICE_SCHED_RESERVE`） | CLI |
 | `--llm-kv-cache-type` | `k=q8_0,v=q4_0,fallback=q8_0` | CLI |
 | `--inference-buffer-policy` | `dedicated`（交互模式）/ `shared`（非交互模式） | CLI |
 | `--seed` | 随机 | 运行时 |
@@ -990,6 +1008,8 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 | `--diffusion-steps` | `0`（取模型 `decoder.diffusion_steps` 元数据，默认 `10`；上限 `50`） | CLI |
 | `--llm-flash-attn` | `1`（启用） | CLI |
 | `--flow-flash-attn` | `1`（启用） | CLI |
+| `--llm-weight-fusion` | `1`（启用） | CLI |
+| `--dit-weight-fusion` | `1`（启用） | CLI |
 | `temperature/top_k/top_p/win_size/tau_r/min/max_token_text_ratio` | 模型元数据 | 模型 |
 
 ### 常用命令模板
@@ -1023,5 +1043,9 @@ cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf --interactiv
   - 传入未知 mode：给出警告并自动判定模式。
 - 若未启用前端（`COSYVOICE_NO_FRONTEND=ON`），则必须使用 `--prompt-speech`。
 - 在 `--frontend-only` 模式下，`--seed` 会被接受但忽略（会打印警告）。
+- 在 `--frontend-only` 模式下，`--seed-policy` 会被接受但忽略（会打印警告）。
 - 在 `--frontend-only` 模式下，`--threads` 会被接受但忽略（会打印警告）。
+- 在 `--frontend-only` 模式下，`--memory-pool` 会被接受但忽略（会打印警告）。
+- 在 `--frontend-only` 模式下，`--sched-reserve` 会被接受但忽略（会打印警告）。
+- 在 `--frontend-only` 模式下，`--llm-weight-fusion` 与 `--dit-weight-fusion` 会被接受但忽略（会打印警告）。
 - 在 `--frontend-only` 模式下，采样覆盖参数会被接受但忽略（会打印警告）。

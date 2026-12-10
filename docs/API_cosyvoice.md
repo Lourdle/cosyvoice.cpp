@@ -672,6 +672,18 @@ remain zero.
 - `COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION` (bit 5): `llm_weight_fusion`.
 - `COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION` (bit 6): `dit_weight_fusion`.
 
+## COSYVOICE_SCHED_RESERVE_AUTO
+
+### Syntax
+
+```c
+#define COSYVOICE_SCHED_RESERVE_AUTO UINT32_MAX
+```
+
+### Description
+
+Sentinel for `cosyvoice_model_params_t::sched_reserve_frames`: derive the reservation length from `n_max_seq * token_mel_ratio` at load time instead of using a fixed frame count.
+
 ## cosyvoice_model_params_t
 
 ### Syntax
@@ -713,6 +725,7 @@ typedef struct cosyvoice_model_params
     int32_t diffusion_steps;
     uint32_t dit_kv_actual_fixed_slots;
     uint32_t dit_kv_actual_offloadable_slots;
+    uint32_t sched_reserve_frames;
 } cosyvoice_model_params_t;
 ```
 
@@ -735,11 +748,12 @@ Flat parameters used when loading a model. This struct combines the legacy `cosy
 - `dit_kv_fixed_slots`, `dit_kv_offloadable_slots`, `dit_kv_cache_length`: DiT KV-cache slot planning.
 - `diffusion_steps`: Optional flow-matching diffusion step override; `<= 0` keeps metadata/default.
 - `dit_kv_actual_fixed_slots`, `dit_kv_actual_offloadable_slots`: Physical slot/group sharing controls for DiT KV cache.
+- `sched_reserve_frames`: Mel frames to pre-reserve for the Flow scheduler and intermediate buffers at load. `0` disables; `COSYVOICE_SCHED_RESERVE_AUTO` derives `n_max_seq * token_mel_ratio`; `N > 0` is clamped to that maximum. Ignored when a DiT KV cache is configured. A valid `COSYVOICE_SCHED_RESERVE` takes precedence.
 - `strict_seed_mode`: `true` guarantees strict seed reproducibility; `false` skips a small prefill pass.
 
 ### Remarks
 
-The seven boolean options share one 32-bit word. Future flags may use reserved bits 7-31; new non-flag fields are appended at the end instead of introducing versioned variants. Output APIs take `params_size` so the library can identify the caller's struct version.
+The seven boolean options share one 32-bit word. Future flags may use reserved bits 7-31; new non-flag fields are appended at the end instead of introducing versioned variants. APIs that accept or return a model-params struct take `params_size` so the library can identify the caller's struct version.
 
 ## cosyvoice_init_default_model_params
 
@@ -783,13 +797,19 @@ Loads a model context from a GGUF file using default model parameters.
 ```c
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_with_params(
     const char*                       filename,
-    const cosyvoice_model_params_t*   params
+    const cosyvoice_model_params_t*   params,
+    size_t                            params_size
 );
 ```
 
 ### Description
 
 Loads a model context from a GGUF file using explicit model parameters.
+
+### Parameters
+
+- `params`: Model parameters. `NULL` uses defaults.
+- `params_size`: Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`; ignored when `params` is `NULL`.
 
 ## cosyvoice_get_model_params
 
@@ -802,6 +822,10 @@ COSYVOICE_API bool cosyvoice_get_model_params(
     size_t                    params_size
 );
 ```
+
+### Description
+
+Writes the effective model parameters of the loaded context, including values finalized at load time. In particular, `sched_reserve_frames` reports the concrete number of reserved mel frames rather than `COSYVOICE_SCHED_RESERVE_AUTO`: `0` means no reservation, while an auto or environment-driven reservation reports the resolved frame count. When a DiT KV cache is configured the reservation is skipped, so the field is `0` even if one was requested. `seed` and the sampler fields likewise reflect the active worker state.
 
 ### Parameters
 

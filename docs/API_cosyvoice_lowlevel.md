@@ -178,6 +178,7 @@ No return value.
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
     const char*                       filename,
     const cosyvoice_model_params_t*   params,
+    size_t                            params_size,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
 );
@@ -191,6 +192,7 @@ Loads a model context from a GGUF file with explicit backend and threading param
 
 - `filename`: Model path.
 - `params`: Model parameters. `NULL` uses defaults.
+- `params_size`: Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`; ignored when `params` is `NULL`.
 - `backend`: Optional backend handle. If non-null, ownership is transferred to the library; on failure the loader frees it.
 - `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
 
@@ -208,6 +210,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
     size_t                            size,
     bool                              zero_copy,
     const cosyvoice_model_params_t*   params,
+    size_t                            params_size,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
 );
@@ -223,6 +226,7 @@ Loads a model context from an in-memory GGUF buffer using flat model parameters.
 - `size`: Size of the model data in bytes.
 - `zero_copy`: When true, use the buffer in place instead of copying the weights (see Remarks).
 - `params`: Model parameters. `NULL` uses defaults.
+- `params_size`: Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`; ignored when `params` is `NULL`.
 - `backend`: Optional backend handle. If non-null, ownership is transferred to the library; on failure the loader frees it.
 - `n_threads`: CPU thread count; set `0` to use hardware concurrency when available.
 

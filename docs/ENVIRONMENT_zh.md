@@ -50,13 +50,13 @@ COSYVOICE_SIMD_LEVEL=avx2 cosyvoice-cli --model model.gguf --prompt-speech promp
 
 ## `COSYVOICE_LLM_WEIGHT_FUSION`
 
-在模型加载时读取。当 LLM 权重被拷贝到后端时，加载器会把兼容的 attention q/k/v 投影与 MLP gate/up 投影拼接成单个矩阵。attention 融合在 q/k/v 类型全部相同时使用 `qkv`，否则按 `qk_v`、`qv_k`、`q_kv` 顺序选择首个可融合组合。每个融合组只执行一次矩阵乘法，各投影取自其输出的视图；若 q/k/v 类型互不相同，则保持独立投影。使用拷贝路径时默认开启；对无法融合的布局或类型回退为独立投影。模型参数 `llm_weight_fusion` 是主开关；将该变量设为 `0` 会强制关闭融合，其他任意值不会改变该参数。
+在模型加载时读取。当 LLM 权重被拷贝到后端时，加载器会把兼容的 attention q/k/v 投影与 MLP gate/up 投影拼接成单个矩阵。attention 融合在 q/k/v 类型全部相同时使用 `qkv`，否则按 `qk_v`、`qv_k`、`q_kv` 顺序选择首个可融合组合。每个融合组只执行一次矩阵乘法，各投影取自其输出的视图；若 q/k/v 类型互不相同，则保持独立投影。使用拷贝路径时默认开启；对无法融合的布局或类型回退为独立投影。模型参数 `llm_weight_fusion` 是主开关；将该变量设为 `0` 会强制关闭融合，其他任意值不会改变该参数。CLI 上可使用 `--llm-weight-fusion <0|1>`；`cosyvoice-server` 也接受该参数，并作用于启动加载以及默认情况下的 WebUI 模型加载。该变量设为 `0` 时仍会强制关闭。
 
 CPU 原地加载时（文件映射，或 `zero_copy` 为 `true` 的内存缓冲区，且未设置 `COSYVOICE_NO_MMAP_ZEROCOPY`、CPU 后端支持 `buffer_from_host_ptr`）不会融合，因为需要拷贝才能构造拼接矩阵。设置 `COSYVOICE_NO_MMAP_ZEROCOPY=1` 可在 CPU 上恢复融合，代价是权重会被拷贝一次。启用 verbose 日志时，加载器会以 INFO 级别输出融合组数量及各 attention 布局的组数。
 
 ## `COSYVOICE_DIT_WEIGHT_FUSION`
 
-在模型加载时读取。独立于 LLM 控制 DiT（Flow/CFM estimator）的 attention 投影。当 DiT 权重被拷贝到后端时，兼容的 q/k/v 投影会被拼接成单个矩阵，各投影取自同一次矩阵乘法输出的行视图。布局规则与 LLM 相同：q/k/v 类型全部相同时使用 `qkv`，否则按 `qk_v`、`qv_k`、`q_kv` 顺序选择首个可融合组合，无法融合的投影保持独立。模型参数 `dit_weight_fusion` 是主开关；将该变量设为 `0` 会强制关闭 DiT 融合，其他任意值不会改变该参数。拷贝路径下默认开启；与 LLM 变体相同，原地 mmap 加载时不会融合。
+在模型加载时读取。独立于 LLM 控制 DiT（Flow/CFM estimator）的 attention 投影。当 DiT 权重被拷贝到后端时，兼容的 q/k/v 投影会被拼接成单个矩阵，各投影取自同一次矩阵乘法输出的行视图。布局规则与 LLM 相同：q/k/v 类型全部相同时使用 `qkv`，否则按 `qk_v`、`qv_k`、`q_kv` 顺序选择首个可融合组合，无法融合的投影保持独立。模型参数 `dit_weight_fusion` 是主开关；将该变量设为 `0` 会强制关闭 DiT 融合，其他任意值不会改变该参数。拷贝路径下默认开启；与 LLM 变体相同，原地 mmap 加载时不会融合。CLI 上可使用 `--dit-weight-fusion <0|1>`；`cosyvoice-server` 也接受该参数，并作用于启动加载以及默认情况下的 WebUI 模型加载。该变量设为 `0` 时仍会强制关闭。
 
 ## `COSYVOICE_MAX_WEIGHT_BUFFER_SIZE`
 
@@ -117,7 +117,7 @@ COSYVOICE_DUMP_MEL=/tmp/mel.bin cosyvoice-cli --model model.gguf --prompt-speech
 - `stage timing: ...` — 每个合成轮次（一次 LLM 任务加一次声码器）一行：LLM prefill/decode/epilogue、flow encode、DiT 扩散、mel 组装与 HiFT，并附带每 token/每 step 均值和图重建次数。流式模式下带 chunk 序号前缀；首 chunk 的耗时即首包延迟。`buffers=`/`t2w=` 为当前调度器计算缓冲与 Flow 中间缓冲的大小，可看出跨轮次是否增长。
 - `stage timing: stream: ...` — 整个流式请求的汇总：chunk 数、总墙钟时间与各阶段累计。
 - `stage timing: sched re-reserved ...` — 图调度器需要重新预留计算缓冲（会同步所有后端）；该行包含重新预留前的缓冲大小，轮次行中计入 `sched_reallocs`。
-- `stage timing: token2wav re-allocated (dit context|mel): X -> Y MiB` — Flow 中间缓冲在内容增长时被释放并按新尺寸重新分配；只会在未启用 `COSYVOICE_SCHED_RESERVE` 或超出预留长度时出现。轮次行中计入 `t2w_reallocs`。
+- `stage timing: token2wav re-allocated (dit context|mel): X -> Y MiB` — Flow 中间缓冲在内容增长时被释放并按新尺寸重新分配；只会在未启用调度预留（`COSYVOICE_SCHED_RESERVE` 或 `sched_reserve_frames`）或超出预留长度时出现。轮次行中计入 `t2w_reallocs`。
 
 未设置该变量时，插桩在每个阶段边界只多一次分支判断，且不读取时钟。
 
@@ -134,13 +134,16 @@ COSYVOICE_STAGE_TIMING=1 cosyvoice-cli --model model.gguf --prompt-speech prompt
 
 取值是 mel 帧数：
 
-- 未设置、为负数或非数字——关闭（非法值会打印警告）。
+- 未设置——不覆盖模型参数，由 `cosyvoice_model_params_t::sched_reserve_frames` 决定（默认 `0`，即禁用）。
+- 为负数或非数字——忽略（非法值会打印警告），由模型参数决定。
 - `0`——使用由上下文参数推导的长度：`n_max_seq * token_mel_ratio`（模型可能产出的最长 mel）。
 - `N > 0`——按 `N` 个 mel 帧预留，并截断到推导出的上限。
 
 预留长度是计算内存的固定开销：即使短请求，调度器缓冲也会预先增长到该最坏情况（参考模型约每帧 0.7 MiB）。请按预期的最长音频来设置；超过预留的请求仍可正常工作，只是像以前一样继续增长缓冲。配置了 DiT KV cache（`dit_kv_fixed_slots`/`dit_kv_offloadable_slots`）时会跳过预留，因为该路径下每 chunk 的图尺寸本就有界。
 
-未设置该变量时不进行预留，这也是默认行为。
+在 CLI 上可使用 `--sched-reserve <frames|auto|off>`（`auto` 等同于 `0`；`off` 关闭预留）；`cosyvoice-server` 也接受该参数，并作用于启动加载以及 WebUI 模型加载。CLI 默认不预留，server 在 API 模式下默认使用 `auto`，WebUI 模式默认不预留；`--sched-reserve off` 可在 API 模式下显式关闭，传入帧数或 `auto` 可在默认关闭的场景下启用。若同时设置环境变量与 `--sched-reserve`，工具会打印警告：有效值优先，无效值会被忽略并改用该参数。预留无法满足时会直接以错误结束加载，而不是忽略预留继续运行：CLI 退出，server 在 API 模式下拒绝启动、在 WebUI 模式下报告加载失败，从而让内存问题在加载期暴露，而不是等到请求中途。
+
+`sched_reserve_frames` 是 API 调用方的主开关：`0` 表示禁用，`COSYVOICE_SCHED_RESERVE_AUTO` 表示按推导长度预留，`N > 0` 表示预留 `N` 帧。有效的 `COSYVOICE_SCHED_RESERVE` 优先于它，CLI/server 的 `--sched-reserve` 选项只是写入该模型参数（`off` 写入 `0`）。环境变量未设置（或非法）且模型参数为 `0` 时不进行预留；CLI 与 WebUI 模式使用该默认值，而 server 的 API 模式默认使用 `COSYVOICE_SCHED_RESERVE_AUTO`。
 
 示例：
 
@@ -158,7 +161,7 @@ COSYVOICE_SCHED_RESERVE=2048 cosyvoice-cli --model model.gguf --prompt-speech pr
 - `N > 0`——启用池，初始 arena 为 `N` 字节；会按 arena 对齐（64 KiB）向上取整。
 - 负数或非数字——关闭并打印警告。
 
-池是进程级的，只能初始化一次。环境变量在库被加载时、任何库调用之前生效，因此必须在进程启动前设置。也可以改用 `cosyvoice_init_runtime()`；有效的变量值优先于 `memory_pool_bytes`，而显式调用仍会初始化后端资源。变量未设置或无效且 `memory_pool_bytes` 为 `0` 时，池被禁用。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。
+池是进程级的，只能初始化一次。环境变量在库被加载时、任何库调用之前生效，因此必须在进程启动前设置。也可以改用 `cosyvoice_init_runtime()`；有效的变量值优先于 `memory_pool_bytes`，而显式调用仍会初始化后端资源。变量未设置或无效且 `memory_pool_bytes` 为 `0` 时，池被禁用。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。在 CLI 上，`--memory-pool <size>` 用于设置 `memory_pool_bytes`；`cosyvoice-server` 也接受该参数。若同时设置了该变量，工具会打印警告，且变量有效时仍然优先。
 
 池的创建与释放是进程生命周期的：arena 不会归还给操作系统，而是在进程存续期间复用。该池不覆盖 ggml/后端张量、ICU 内部的内存分配，也不覆盖 `tools/`/`tests/` 代码。启动横幅与警告信息在库被加载时打印一次，此时尚未安装 verbose 日志过滤，因此即使不设 `COSYVOICE_LOG_VERBOSE` 也能看到。
 

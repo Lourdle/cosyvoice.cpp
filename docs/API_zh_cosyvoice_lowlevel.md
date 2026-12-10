@@ -178,6 +178,7 @@ COSYVOICE_API void cosyvoice_log_callback_default(enum ggml_log_level level, con
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
     const char*                       filename,
     const cosyvoice_model_params_t*   params,
+    size_t                            params_size,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
 );
@@ -191,6 +192,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
 
 - `filename`：模型文件路径。
 - `params`：模型参数。传 `NULL` 使用默认参数。
+- `params_size`：`params` 所指结构体的大小（字节）。传 `sizeof(cosyvoice_model_params_t)`；`params` 为 `NULL` 时忽略。
 - `backend`：可选后端句柄。非 `NULL` 时所有权转移给库；加载失败时由加载器释放。
 - `n_threads`：CPU 线程数；传 `0` 时在可用情况下使用硬件并发数。
 
@@ -208,6 +210,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
     size_t                            size,
     bool                              zero_copy,
     const cosyvoice_model_params_t*   params,
+    size_t                            params_size,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
 );
@@ -223,6 +226,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
 - `size`：数据字节大小。
 - `zero_copy`：为 `true` 时原地使用缓冲区而不是拷贝权重（见备注）。
 - `params`：模型参数。传 `NULL` 使用默认参数。
+- `params_size`：`params` 所指结构体的大小（字节）。传 `sizeof(cosyvoice_model_params_t)`；`params` 为 `NULL` 时忽略。
 - `backend`：可选后端句柄。非 `NULL` 时所有权转移给库；加载失败时由加载器释放。
 - `n_threads`：CPU 线程数；传 `0` 时自动使用硬件并发数。
 

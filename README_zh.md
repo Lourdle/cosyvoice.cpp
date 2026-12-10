@@ -49,6 +49,9 @@
 | **流式 TTS** | 实时语音生成，通过回调逐段交付音频——在完整语句尚未合成完毕前即可开始播放 |
 | **DiT KV 缓存** | 流式分块合成时，按扩散步缓存已产出位置的注意力 KV，新块只计算新增位置——可配置固定（设备内存）、可卸载（CPU）、不缓存三种槽位类型 |
 | **Flash Attention** | LLM 与 Flow 模块均支持 flash attention（`--llm-flash-attn`、`--flow-flash-attn`），后端支持时可降低显存并加速推理 |
+| **内存池** | 预分配进程级 C++ 容器内存池（`--memory-pool`、`COSYVOICE_MEMORY_POOL_BYTES`），降低高负载下的分配器开销 |
+| **权重融合** | 加载时融合兼容的 LLM 注意力/MLP 与 DiT 注意力权重（`--llm-weight-fusion`、`--dit-weight-fusion`），减少矩阵乘法次数 |
+| **调度器预留** | 加载时预先预留 Flow 调度器与中间缓冲（`--sched-reserve`、`COSYVOICE_SCHED_RESERVE`），避免长流式请求在生成过程中重新分配；预留不足时在加载期直接失败 |
 | **分块 Token 控制** | 通过 `--chunk-tokens` 调节流式推理的延迟与开销平衡——较小分块降低首块延迟，较大分块降低 RTF |
 | **KV Cache 量化** | 通过 `--llm-kv-cache-type` 降低 LLM 内存占用（f32 / f16 / bf16 / f8_e4m3 / q8_0 / ...）。支持非对称量化，K 和 V 可独立指定类型（如 `k=q8_0,v=q4_0`）。 |
 | **Prompt Speech 复用** | 一次编码参考音色，后续合成直接复用，无需再跑 ONNX |

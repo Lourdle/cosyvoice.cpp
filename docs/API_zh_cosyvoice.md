@@ -665,6 +665,18 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 - `COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION`（bit 5）：`llm_weight_fusion`。
 - `COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION`（bit 6）：`dit_weight_fusion`。
 
+## COSYVOICE_SCHED_RESERVE_AUTO
+
+### 语法
+
+```c
+#define COSYVOICE_SCHED_RESERVE_AUTO UINT32_MAX
+```
+
+### 说明
+
+`cosyvoice_model_params_t::sched_reserve_frames` 的哨兵值：在加载时按 `n_max_seq * token_mel_ratio` 推导预留长度，而不是使用固定帧数。
+
 ## cosyvoice_model_params_t
 
 ### 语法
@@ -706,6 +718,7 @@ typedef struct cosyvoice_model_params
     int32_t diffusion_steps;
     uint32_t dit_kv_actual_fixed_slots;
     uint32_t dit_kv_actual_offloadable_slots;
+    uint32_t sched_reserve_frames;
 } cosyvoice_model_params_t;
 ```
 
@@ -728,11 +741,12 @@ typedef struct cosyvoice_model_params
 - `dit_kv_fixed_slots`、`dit_kv_offloadable_slots`、`dit_kv_cache_length`：DiT KV 缓存槽位规划。
 - `diffusion_steps`：flow-matching 扩散步数覆盖项；`<= 0` 表示沿用元数据/默认值。
 - `dit_kv_actual_fixed_slots`、`dit_kv_actual_offloadable_slots`：DiT KV 缓存物理槽位/分组共享控制。
+- `sched_reserve_frames`：加载时为 Flow 调度器和中间缓冲区预留的 mel 帧数。`0` 表示禁用；`COSYVOICE_SCHED_RESERVE_AUTO` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会被裁剪到该上限。配置了 DiT KV 缓存时忽略。有效的 `COSYVOICE_SCHED_RESERVE` 优先。
 - `strict_seed_mode`：`true` 严格保证 seed 可复现；`false` 跳过一个小 prefill pass。
 
 ### 备注
 
-七个布尔选项共用一个 32 位字。未来 flags 可使用保留的 bit 7-31；新的非标志字段仍追加在末尾，不引入版本化变体。输出 API 接受 `params_size`，库据此识别调用方结构体版本。
+七个布尔选项共用一个 32 位字。未来 flags 可使用保留的 bit 7-31；新的非标志字段仍追加在末尾，不引入版本化变体。接受或返回模型参数结构体的 API 都带 `params_size`，库据此识别调用方结构体版本。
 
 ## cosyvoice_init_default_model_params
 
@@ -776,13 +790,19 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model(const char* filename);
 ```c
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_with_params(
     const char*                       filename,
-    const cosyvoice_model_params_t*   params
+    const cosyvoice_model_params_t*   params,
+    size_t                            params_size
 );
 ```
 
 ### 说明
 
 使用显式模型参数从 GGUF 文件加载模型上下文。
+
+### 参数
+
+- `params`：模型参数。为 `NULL` 时使用默认值。
+- `params_size`：`params` 所指结构体的大小（字节）。传 `sizeof(cosyvoice_model_params_t)`；`params` 为 `NULL` 时忽略。
 
 ## cosyvoice_get_model_params
 
@@ -795,6 +815,10 @@ COSYVOICE_API bool cosyvoice_get_model_params(
     size_t                    params_size
 );
 ```
+
+### 说明
+
+写入已加载上下文的实际模型参数，包括在加载时最终确定的值。特别是 `sched_reserve_frames` 返回实际预留的 mel 帧数，而不是 `COSYVOICE_SCHED_RESERVE_AUTO`：`0` 表示未预留；auto 或由环境变量触发的预留则报告解析后的具体帧数。配置了 DiT KV cache 时会跳过预留，因此即使请求过预留，该字段也返回 `0`。`seed` 与采样器字段同样反映当前 worker 的状态。
 
 ### 参数
 
