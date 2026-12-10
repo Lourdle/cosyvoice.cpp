@@ -1,4 +1,4 @@
-#include "cosyvoice-server.h"
+﻿#include "cosyvoice-server.h"
 #include "server_common.h"
 #include "resource.h"
 #include "tool_common_cosyvoice.h"
@@ -438,6 +438,8 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
             json += ",\"buffer_policy\":\"" + std::string(inference_buffer_policy_to_string(actual_params.inference_buffer_policy)) + "\"";
             json += ",\"llm_use_flash_attn\":" + std::string(actual_params.llm_use_flash_attn ? "true" : "false");
             json += ",\"flow_use_flash_attn\":" + std::string(actual_params.flow_use_flash_attn ? "true" : "false");
+            json += ",\"llm_weight_fusion\":" + std::string(actual_params.llm_weight_fusion ? "true" : "false");
+            json += ",\"dit_weight_fusion\":" + std::string(actual_params.dit_weight_fusion ? "true" : "false");
             auto arch = cosyvoice_get_architecture(runtime.model_slots.front().get());
             if (arch && *arch)
                 json += ",\"model_arch\":\"" + std::string(arch) + "\"";
@@ -1187,6 +1189,7 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         cosyvoice_model_params_t params = {};
         params.dit_allow_kv_cache_fallback = true;
         cosyvoice_init_default_model_params(&params, sizeof(params));
+        params.sched_reserve_frames = runtime.sched_reserve_frames;
 
         if (runtime.has_seed)
             params.seed = runtime.seed;
@@ -1255,6 +1258,17 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         if (body.contains("flow_use_flash_attn"))
             params.flow_use_flash_attn = body["flow_use_flash_attn"].get<bool>();
 
+        // Inherit the server startup weight-fusion defaults unless the request overrides them.
+        bool llm_weight_fusion = runtime.llm_weight_fusion;
+        if (body.contains("llm_weight_fusion"))
+            llm_weight_fusion = body["llm_weight_fusion"].get<bool>();
+        params.llm_weight_fusion = llm_weight_fusion;
+
+        bool dit_weight_fusion = runtime.dit_weight_fusion;
+        if (body.contains("dit_weight_fusion"))
+            dit_weight_fusion = body["dit_weight_fusion"].get<bool>();
+        params.dit_weight_fusion = dit_weight_fusion;
+
         // Load the model - check result FIRST, then store
         uint32_t chunk_tokens_val = 0;
         if (body.contains("chunk_tokens"))
@@ -1262,6 +1276,7 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         auto loaded_ctx = cosyvoice_load_model_ext(
             model_path.c_str(),
             &params,
+            sizeof(params),
             backend,
             n_threads);
 
@@ -1421,6 +1436,8 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         d["default_backend"]       = "auto";
         d["default_n_threads"]     = 0;
         d["strict_seed_mode"]      = runtime.strict_seed_mode;
+        d["default_llm_weight_fusion"] = runtime.llm_weight_fusion;
+        d["default_dit_weight_fusion"] = runtime.dit_weight_fusion;
 
         // Default DiT KV types (overridden below when model is loaded)
         d["default_dit_k_cache_type"]  = "q8_0";

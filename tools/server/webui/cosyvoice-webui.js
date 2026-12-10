@@ -35,6 +35,7 @@ const ADV_PARAM_IDS = [
     'model-dit-actual-fixed-slots','model-dit-actual-offloadable-slots',
     'model-diffusion-steps',
     'model-llm-flash-attn','model-flow-flash-attn',
+    'model-llm-weight-fusion','model-dit-weight-fusion',
     'model-strict-seed',
     'tts-stream','tts-chunk-tokens'
 ];
@@ -148,6 +149,7 @@ function initEls() {
         'model-dit-actual-fixed-slots', 'model-dit-actual-offloadable-slots',
         'model-diffusion-steps',
         'model-llm-flash-attn', 'model-flow-flash-attn',
+        'model-llm-weight-fusion', 'model-dit-weight-fusion',
         'model-strict-seed',
         'btn-reset-model-config',
         'btn-load-model', 'btn-unload-model',
@@ -353,6 +355,8 @@ function updateModelUI() {
         const mll = statusData.max_llm_len || '?';
         const llmFattn = statusData.llm_use_flash_attn !== undefined ? (statusData.llm_use_flash_attn ? 'yes' : 'no') : '?';
         const flowFattn = statusData.flow_use_flash_attn !== undefined ? (statusData.flow_use_flash_attn ? 'yes' : 'no') : '?';
+        const llmFusion = statusData.llm_weight_fusion !== undefined ? (statusData.llm_weight_fusion ? 'yes' : 'no') : '?';
+        const ditFusion = statusData.dit_weight_fusion !== undefined ? (statusData.dit_weight_fusion ? 'yes' : 'no') : '?';
         const strictSeed = statusData.strict_seed !== undefined ? (statusData.strict_seed ? 'yes' : 'no') : '?';
         const steps = statusData.diffusion_steps != null ? statusData.diffusion_steps : '?';
         els['model-loaded-info'].innerHTML = '<b>' + escapeHtml(arch) + '</b><br>'
@@ -361,6 +365,8 @@ function updateModelUI() {
             + 'Max LLM Length: ' + mll + '<br>'
             + 'LLM Flash Attn: ' + llmFattn + '<br>'
             + 'Flow Flash Attn: ' + flowFattn + '<br>'
+            + 'LLM Weight Fusion: ' + llmFusion + '<br>'
+            + 'DiT Weight Fusion: ' + ditFusion + '<br>'
             + 'Strict Seed: ' + strictSeed + '<br>'
             + 'Sample Rate: ' + (statusData.sample_rate || '?') + ' Hz'
             + '<br>Diffusion Steps: ' + steps;
@@ -508,6 +514,8 @@ function initModelLoad() {
 
             if (els['model-llm-flash-attn']) body.llm_use_flash_attn = els['model-llm-flash-attn'].checked;
             if (els['model-flow-flash-attn']) body.flow_use_flash_attn = els['model-flow-flash-attn'].checked;
+            if (els['model-llm-weight-fusion']) body.llm_weight_fusion = els['model-llm-weight-fusion'].checked;
+            if (els['model-dit-weight-fusion']) body.dit_weight_fusion = els['model-dit-weight-fusion'].checked;
             if (els['model-strict-seed']) body.strict_seed_mode = els['model-strict-seed'].checked;
 
             const dkt = els['model-dit-kv-k'].value;
@@ -1875,6 +1883,11 @@ async function fetchDefaults() {
 
         if (d.strict_seed_mode !== undefined && els['model-strict-seed'])
             els['model-strict-seed'].checked = !!d.strict_seed_mode;
+
+        if (d.default_llm_weight_fusion !== undefined && els['model-llm-weight-fusion'])
+            els['model-llm-weight-fusion'].checked = !!d.default_llm_weight_fusion;
+        if (d.default_dit_weight_fusion !== undefined && els['model-dit-weight-fusion'])
+            els['model-dit-weight-fusion'].checked = !!d.default_dit_weight_fusion;
 
         if (d.temperature !== undefined) els['tts-temp'].value = r(d.temperature, 6);
         if (d.top_k !== undefined) els['tts-topk'].value = d.top_k;

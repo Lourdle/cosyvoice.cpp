@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "tool_common_cosyvoice.h"
 
@@ -119,6 +119,9 @@ struct server_runtime
     bool webui_enabled = false;
     uint32_t seed = 0;
     bool strict_seed_mode = true;
+    bool llm_weight_fusion = true;
+    bool dit_weight_fusion = true;
+    uint32_t sched_reserve_frames = 0;
     uint32_t concurrency = 1;
     cosyvoice_inference_buffer_policy_t inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;
     bool has_llm_kv_cache_override = false;

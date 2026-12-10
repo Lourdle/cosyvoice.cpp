@@ -1,4 +1,4 @@
-#include "cosyvoice-server.h"
+﻿#include "cosyvoice-server.h"
 #include "server_common.h"
 
 #ifndef COSYVOICE_NO_AUDIO
@@ -769,6 +769,8 @@ int cosyvoice_server_backend_run(server_runtime& runtime)
         cosyvoice_get_model_params(runtime.model_slots.front().get(), &ap, sizeof(ap));
         print_info_log(runtime.log_level, "  llm_use_flash_attn : %s\n", ap.llm_use_flash_attn ? "yes" : "no");
         print_info_log(runtime.log_level, "  flow_use_flash_attn: %s\n", ap.flow_use_flash_attn ? "yes" : "no");
+        print_info_log(runtime.log_level, "  llm_weight_fusion  : %s\n", ap.llm_weight_fusion ? "yes" : "no");
+        print_info_log(runtime.log_level, "  dit_weight_fusion  : %s\n", ap.dit_weight_fusion ? "yes" : "no");
     }
     if (runtime.has_seed)
         print_info_log(runtime.log_level, "  seed_strategy      : server default=%u, request override allowed\n", runtime.seed);

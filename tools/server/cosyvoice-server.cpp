@@ -1,4 +1,4 @@
-#include "cosyvoice-server.h"
+﻿#include "cosyvoice-server.h"
 #include "tool_common_cosyvoice.h"
 
 #include <ggml-backend.h>
@@ -102,6 +102,15 @@ struct server_options
     bool llm_flash_attn = true;
     bool has_flow_flash_attn = false;
     bool flow_flash_attn = true;
+    bool has_memory_pool = false;
+    uint64_t memory_pool_bytes = 0;
+    bool has_sched_reserve = false;
+    bool sched_reserve_disabled = false;
+    uint32_t sched_reserve_frames = 0;
+    bool has_llm_weight_fusion = false;
+    bool llm_weight_fusion = true;
+    bool has_dit_weight_fusion = false;
+    bool dit_weight_fusion = true;
 };
 
 static void print_usage(const char* argv0)
@@ -136,6 +145,14 @@ static void print_usage(const char* argv0)
     printf("\nRuntime options:\n");
     printf("  --max-llm-len <value>                       Maximum LLM sequence length. Default: " COSYVOICE_DEFAULT_LLM_MAX_SEQ_LEN_STR ".\n");
     printf("  --threads, -j <value>                       CPU thread count. Default: 0 (hardware concurrency).\n");
+    printf("  --memory-pool <size>                        Preallocate the process-wide C++ container pool.\n");
+    printf("                                              Accepts bytes or a K/M/G suffix (e.g. 64MiB). 0 disables.\n");
+    printf("                                              Default: 0 (or the COSYVOICE_MEMORY_POOL_BYTES env var).\n");
+    printf("  --sched-reserve <frames|auto|off>           Pre-reserve Flow scheduler buffers at model load for this\n");
+    printf("                                              many mel frames. auto/0 derives from --max-llm-len; off disables.\n");
+    printf("                                              Default: auto in API mode, off in WebUI mode\n");
+    printf("                                              (or the COSYVOICE_SCHED_RESERVE env var).\n");
+    printf("                                              The model fails to load if the reservation cannot fit.\n");
     printf("  --concurrency, -c <value>                   Concurrent request slots. Default: 1.\n");
     printf("  --inference-buffer-policy <shared|balanced|dedicated>\n");
     printf("                                              Inference buffer policy. Default: dedicated.\n");
@@ -169,6 +186,8 @@ static void print_usage(const char* argv0)
     printf("  --quiet, -q                               Suppress non-error logs.\n");
     printf("  --llm-flash-attn <0|1>                    Enable/disable LLM flash attention. Default: 1.\n");
     printf("  --flow-flash-attn <0|1>                   Enable/disable Flow/DiT flash attention. Default: 1.\n");
+    printf("  --llm-weight-fusion <0|1>                 Enable/disable LLM attention and gate/up weight fusion. Default: 1.\n");
+    printf("  --dit-weight-fusion <0|1>                 Enable/disable DiT attention weight fusion. Default: 1.\n");
 
 #ifndef COSYVOICE_NO_ICU
     printf("\nText normalization:\n");
@@ -269,6 +288,8 @@ static void init_backend_runtime(const server_options& options)
 {
     cosyvoice_runtime_params_t params{};
     params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
+    if (options.has_memory_pool)
+        params.memory_pool_bytes = options.memory_pool_bytes;
     cosyvoice_init_runtime(&params, sizeof(params));
 }
 
@@ -284,6 +305,10 @@ static bool init_model_context(const server_options& options, ggml_backend_t bac
         params.llm_use_flash_attn = options.llm_flash_attn;
     if (options.has_flow_flash_attn)
         params.flow_use_flash_attn = options.flow_flash_attn;
+    if (options.has_llm_weight_fusion)
+        params.llm_weight_fusion = options.llm_weight_fusion;
+    if (options.has_dit_weight_fusion)
+        params.dit_weight_fusion = options.dit_weight_fusion;
     params.dit_kv_cache_type = options.dit_kv_cache_type;
     params.dit_kv_fixed_slots = options.dit_kv_fixed_slots;
     params.dit_kv_offloadable_slots = options.dit_kv_offloadable_slots;
@@ -291,6 +316,9 @@ static bool init_model_context(const server_options& options, ggml_backend_t bac
     params.diffusion_steps = options.diffusion_steps;
     params.dit_kv_actual_fixed_slots = options.dit_kv_actual_fixed_slots;
     params.dit_kv_actual_offloadable_slots = options.dit_kv_actual_offloadable_slots;
+    // Resolved per mode by build_runtime()/webui_build_runtime(): API mode
+    // defaults to AUTO, WebUI mode keeps it off.
+    params.sched_reserve_frames = runtime->sched_reserve_frames;
     params.strict_seed_mode = options.strict_seed;
     if (options.has_seed)
         params.seed = options.seed;
@@ -300,6 +328,7 @@ static bool init_model_context(const server_options& options, ggml_backend_t bac
     runtime->model_slots.emplace_back(cosyvoice_load_model_ext(
         options.model.c_str(),
         &params,
+        sizeof(params),
         backend,
         options.n_threads));
 
@@ -420,6 +449,17 @@ static bool load_voice_runtime(const voice_prompt_option& mapping, server_runtim
     return true;
 }
 
+static uint32_t resolve_sched_reserve(const server_options& options, uint32_t default_frames)
+{
+    if (options.sched_reserve_disabled)
+        return 0;
+    if (options.has_sched_reserve)
+        return options.sched_reserve_frames == 0
+            ? COSYVOICE_SCHED_RESERVE_AUTO
+            : options.sched_reserve_frames;
+    return default_frames;
+}
+
 static bool build_runtime(const server_options& options, server_runtime* runtime)
 {
     runtime->model = options.model;
@@ -429,6 +469,9 @@ static bool build_runtime(const server_options& options, server_runtime* runtime
     runtime->has_seed = options.has_seed;
     runtime->seed = options.seed;
     runtime->strict_seed_mode = options.strict_seed;
+    runtime->llm_weight_fusion = options.llm_weight_fusion;
+    runtime->dit_weight_fusion = options.dit_weight_fusion;
+    runtime->sched_reserve_frames = resolve_sched_reserve(options, COSYVOICE_SCHED_RESERVE_AUTO);
     runtime->concurrency = options.concurrency;
     runtime->inference_buffer_policy = options.inference_buffer_policy;
 #ifndef COSYVOICE_NO_ICU
@@ -517,6 +560,9 @@ static bool webui_build_runtime(const server_options& options, server_runtime* r
     runtime->has_seed = options.has_seed;
     runtime->seed = options.seed;
     runtime->strict_seed_mode = options.strict_seed;
+    runtime->llm_weight_fusion = options.llm_weight_fusion;
+    runtime->dit_weight_fusion = options.dit_weight_fusion;
+    runtime->sched_reserve_frames = resolve_sched_reserve(options, 0);
     runtime->concurrency = 1;
     runtime->inference_buffer_policy = options.inference_buffer_policy;
 #ifndef COSYVOICE_NO_ICU
@@ -533,7 +579,9 @@ static bool webui_build_runtime(const server_options& options, server_runtime* r
     runtime->seed_rng.seed(cosyvoice_generate_random_seed());
     runtime->slot_in_use.resize(runtime->concurrency, false);
 
-    init_backend_runtime(options);
+    // The WebUI entry point already initialized the runtime so the
+    // backend/pool is available even when no model is loaded. Do not call
+    // cosyvoice_init_runtime() a second time here.
 
     ggml_backend_t backend = nullptr;
     if (options.backend == "auto")
@@ -795,6 +843,36 @@ int tool_entry(int argc, char** argv)
                 }
                 options.n_threads = n_threads;
             }
+            else if (str_casecmp(arg, "--memory-pool") == 0)
+            {
+                const auto value = get_arg_value();
+                if (!parse_size_arg(value, &options.memory_pool_bytes))
+                {
+                    fprintf(stderr, "Error: invalid --memory-pool value \"%s\". Use a byte count or a K/M/G suffix (e.g. 64MiB).\n", value);
+                    return 1;
+                }
+                options.has_memory_pool = true;
+            }
+            else if (str_casecmp(arg, "--sched-reserve") == 0)
+            {
+                const auto value = get_arg_value();
+                if (is_sched_reserve_off_arg(value))
+                {
+                    options.has_sched_reserve = true;
+                    options.sched_reserve_disabled = true;
+                    options.sched_reserve_frames = 0;
+                }
+                else
+                {
+                    if (!parse_sched_reserve_arg(value, &options.sched_reserve_frames))
+                    {
+                        fprintf(stderr, "Error: invalid --sched-reserve value \"%s\". Use a non-negative mel frame count, \"auto\", or \"off\".\n", value);
+                        return 1;
+                    }
+                    options.has_sched_reserve = true;
+                    options.sched_reserve_disabled = false;
+                }
+            }
             else if (str_casecmp(arg, "--concurrency") == 0 || str_casecmp(arg, "-c") == 0)
             {
                 const auto value = get_arg_value();
@@ -820,14 +898,10 @@ int tool_entry(int argc, char** argv)
             }
             else if (str_casecmp(arg, "--strict-seed") == 0)
             {
-                const auto v = to_lower(get_arg_value());
-                if (v == "1" || v == "yes" || v == "true" || v == "on")
-                    options.strict_seed = true;
-                else if (v == "0" || v == "no" || v == "false" || v == "off")
-                    options.strict_seed = false;
-                else
+                const auto value = get_arg_value();
+                if (!parse_bool_arg(value, &options.strict_seed))
                 {
-                    fprintf(stderr, "Error: invalid --strict-seed value \"%s\". Use 0/1, yes/no, true/false, on/off.\n", v.c_str());
+                    fprintf(stderr, "Error: invalid --strict-seed value \"%s\". Use 0/1, yes/no, true/false, on/off.\n", value);
                     return 1;
                 }
             }
@@ -1035,23 +1109,43 @@ int tool_entry(int argc, char** argv)
                 options.fade_in_enabled = false;
             else if (str_casecmp(arg, "--llm-flash-attn") == 0)
             {
-                const auto v = to_lower(get_arg_value());
-                if (v == "1" || v == "yes" || v == "true" || v == "on")
-                    { options.llm_flash_attn = true; options.has_llm_flash_attn = true; }
-                else if (v == "0" || v == "no" || v == "false" || v == "off")
-                    { options.llm_flash_attn = false; options.has_llm_flash_attn = true; }
-                else
-                    { fprintf(stderr, "Error: invalid --llm-flash-attn value \"%s\". Use 0/1, yes/no, true/false, on/off.\n", v.c_str()); return 1; }
+                const auto value = get_arg_value();
+                if (!parse_bool_arg(value, &options.llm_flash_attn))
+                {
+                    fprintf(stderr, "Error: invalid --llm-flash-attn value \"%s\". Use 0/1, yes/no, true/false, on/off.\n", value);
+                    return 1;
+                }
+                options.has_llm_flash_attn = true;
             }
             else if (str_casecmp(arg, "--flow-flash-attn") == 0)
             {
-                const auto v = to_lower(get_arg_value());
-                if (v == "1" || v == "yes" || v == "true" || v == "on")
-                    { options.flow_flash_attn = true; options.has_flow_flash_attn = true; }
-                else if (v == "0" || v == "no" || v == "false" || v == "off")
-                    { options.flow_flash_attn = false; options.has_flow_flash_attn = true; }
-                else
-                    { fprintf(stderr, "Error: invalid --flow-flash-attn value \"%s\". Use 0/1, yes/no, true/false, on/off.\n", v.c_str()); return 1; }
+                const auto value = get_arg_value();
+                if (!parse_bool_arg(value, &options.flow_flash_attn))
+                {
+                    fprintf(stderr, "Error: invalid --flow-flash-attn value \"%s\". Use 0/1, yes/no, true/false, on/off.\n", value);
+                    return 1;
+                }
+                options.has_flow_flash_attn = true;
+            }
+            else if (str_casecmp(arg, "--llm-weight-fusion") == 0)
+            {
+                const auto value = get_arg_value();
+                if (!parse_bool_arg(value, &options.llm_weight_fusion))
+                {
+                    fprintf(stderr, "Error: invalid --llm-weight-fusion value \"%s\". Use 0/1, yes/no, true/false, on/off.\n", value);
+                    return 1;
+                }
+                options.has_llm_weight_fusion = true;
+            }
+            else if (str_casecmp(arg, "--dit-weight-fusion") == 0)
+            {
+                const auto value = get_arg_value();
+                if (!parse_bool_arg(value, &options.dit_weight_fusion))
+                {
+                    fprintf(stderr, "Error: invalid --dit-weight-fusion value \"%s\". Use 0/1, yes/no, true/false, on/off.\n", value);
+                    return 1;
+                }
+                options.has_dit_weight_fusion = true;
             }
             else
             {
@@ -1066,6 +1160,39 @@ int tool_entry(int argc, char** argv)
         if (options.has_simd_level)
             cosyvoice_set_simd_level(options.simd_level);
 #endif
+
+        if (options.has_memory_pool)
+        {
+            const char* env = std::getenv("COSYVOICE_MEMORY_POOL_BYTES");
+            if (env && *env)
+                fprintf(stderr, "Warning: COSYVOICE_MEMORY_POOL_BYTES is set; it takes precedence over --memory-pool when valid.\n");
+        }
+        if (options.has_llm_weight_fusion && options.llm_weight_fusion)
+        {
+            const char* env = std::getenv("COSYVOICE_LLM_WEIGHT_FUSION");
+            if (env && *env && std::strcmp(env, "0") == 0)
+                fprintf(stderr, "Warning: COSYVOICE_LLM_WEIGHT_FUSION=0 force-disables LLM weight fusion; --llm-weight-fusion=1 has no effect.\n");
+        }
+        if (options.has_dit_weight_fusion && options.dit_weight_fusion)
+        {
+            const char* env = std::getenv("COSYVOICE_DIT_WEIGHT_FUSION");
+            if (env && *env && std::strcmp(env, "0") == 0)
+                fprintf(stderr, "Warning: COSYVOICE_DIT_WEIGHT_FUSION=0 force-disables DiT weight fusion; --dit-weight-fusion=1 has no effect.\n");
+        }
+        if (options.has_sched_reserve)
+        {
+            const char* env = std::getenv("COSYVOICE_SCHED_RESERVE");
+            if (env && *env)
+            {
+                if (is_valid_sched_reserve_env(env))
+                    fprintf(stderr, "Warning: COSYVOICE_SCHED_RESERVE is set; it takes precedence over --sched-reserve.\n");
+                else
+                    fprintf(stderr, "Warning: COSYVOICE_SCHED_RESERVE is invalid and will be ignored; --sched-reserve will be used instead.\n");
+            }
+        }
+
+        if (!options.quiet)
+            print_build_info("cosyvoice-server");
 
         // ---- Determine effective mode ----
 #ifdef COSYVOICE_SERVER_NO_WEBUI
@@ -1112,6 +1239,9 @@ int tool_entry(int argc, char** argv)
             runtime.port = options.port;
             runtime.api_key = options.api_key;
             runtime.concurrency = 1;
+            runtime.llm_weight_fusion = options.llm_weight_fusion;
+            runtime.dit_weight_fusion = options.dit_weight_fusion;
+            runtime.sched_reserve_frames = resolve_sched_reserve(options, 0);
             runtime.log_level = get_log_level(options);
 
             // Init backend early — needed even without a model so the user can load one later via the WebUI
