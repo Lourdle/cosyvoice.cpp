@@ -421,6 +421,9 @@ void cosyvoice_model::get_model_params(cosyvoice_model_params_t* params)
     *params = shared->params;
     params->seed = worker->sampler_seed;
     params->builtin_sampler_rng_policy = worker->builtin_sampler_rng_policy;
+    params->sched_reserve_frames = shared->sched_reserve_frames > 0
+        ? static_cast<uint32_t>(shared->sched_reserve_frames)
+        : 0;
     get_sampler(&params->sampler, &params->sampler_ctx);
 }
 

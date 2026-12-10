@@ -235,6 +235,7 @@ bool cosyvoice_init_default_model_params(cosyvoice_model_params_t* params, size_
     defaults.diffusion_steps = 0;
     defaults.dit_kv_actual_fixed_slots = 0;
     defaults.dit_kv_actual_offloadable_slots = 0;
+    defaults.sched_reserve_frames = 0;
 
     std::memcpy(params, &defaults, params_size);
     return true;
@@ -488,32 +489,53 @@ static cosyvoice_context_t cosyvoice_load_impl(
     return ctx;
 }
 
+static bool resolve_model_params(
+    const cosyvoice_model_params_t* params,
+    size_t params_size,
+    cosyvoice_model_params_t* resolved)
+{
+    if (!cosyvoice_init_default_model_params(resolved, sizeof(*resolved)))
+        return false;
+
+    if (!params)
+        return true;
+
+    if (!known_model_params_size(params_size))
+    {
+        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, std::format(
+            "ignoring model parameters: unknown params struct size {}.\n",
+            params_size).c_str());
+        return false;
+    }
+
+    std::memcpy(resolved, params, params_size);
+    return true;
+}
+
 static cosyvoice_context_t cosyvoice_load_model_impl(
     const void* data,
     size_t size,
     const cosyvoice_model_params_t* params,
+    size_t params_size,
     ggml_backend_t backend,
     uint32_t n_threads,
     file_mmap* mmap_owner,
     bool zero_copy)
 {
-    cosyvoice_model_params_t defaults;
-    if (!params)
+    cosyvoice_model_params_t resolved;
+    if (!resolve_model_params(params, params_size, &resolved))
     {
-        if (!cosyvoice_init_default_model_params(&defaults, sizeof(defaults)))
-        {
-            ggml_backend_free(backend);
-            return nullptr;
-        }
-        params = &defaults;
+        ggml_backend_free(backend);
+        return nullptr;
     }
 
-    return cosyvoice_load_impl(data, size, *params, backend, n_threads, mmap_owner, zero_copy);
+    return cosyvoice_load_impl(data, size, resolved, backend, n_threads, mmap_owner, zero_copy);
 }
 
 cosyvoice_context_t cosyvoice_load_model_ext(
     const char* filename,
     const cosyvoice_model_params_t* params,
+    size_t params_size,
     ggml_backend_t backend,
     uint32_t n_threads)
 {
@@ -523,7 +545,7 @@ cosyvoice_context_t cosyvoice_load_model_ext(
         ggml_backend_free(backend);
         return nullptr;
     }
-    return cosyvoice_load_model_impl(mmap.data(), mmap.size(), params, backend, n_threads, &mmap, false);
+    return cosyvoice_load_model_impl(mmap.data(), mmap.size(), params, params_size, backend, n_threads, &mmap, false);
 }
 
 cosyvoice_context_t cosyvoice_load_model_from_memory(
@@ -531,15 +553,19 @@ cosyvoice_context_t cosyvoice_load_model_from_memory(
     size_t size,
     bool zero_copy,
     const cosyvoice_model_params_t* params,
+    size_t params_size,
     ggml_backend_t backend,
     uint32_t n_threads)
 {
-    return cosyvoice_load_model_impl(data, size, params, backend, n_threads, nullptr, zero_copy);
+    return cosyvoice_load_model_impl(data, size, params, params_size, backend, n_threads, nullptr, zero_copy);
 }
 
-cosyvoice_context_t cosyvoice_load_model_with_params(const char* filename, const cosyvoice_model_params_t* params)
+cosyvoice_context_t cosyvoice_load_model_with_params(
+    const char* filename,
+    const cosyvoice_model_params_t* params,
+    size_t params_size)
 {
-    return cosyvoice_load_model_ext(filename, params, nullptr, 0);
+    return cosyvoice_load_model_ext(filename, params, params_size, nullptr, 0);
 }
 
 cosyvoice_context_t cosyvoice_load_model(const char* filename)
@@ -547,7 +573,7 @@ cosyvoice_context_t cosyvoice_load_model(const char* filename)
     cosyvoice_model_params_t params;
     if (!cosyvoice_init_default_model_params(&params, sizeof(params)))
         return nullptr;
-    return cosyvoice_load_model_with_params(filename, &params);
+    return cosyvoice_load_model_with_params(filename, &params, sizeof(params));
 }
 
 cosyvoice_context_t cosyvoice_duplicate_context(cosyvoice_context_t ctx)

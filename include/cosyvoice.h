@@ -290,6 +290,14 @@ typedef int (*cosyvoice_sampler_ext_t)(
 #define COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION           (1u << 6)
 
 /**
+ * @brief Sentinel for `cosyvoice_model_params_t::sched_reserve_frames`.
+ *
+ * Derive the reservation length from `n_max_seq * token_mel_ratio` at load
+ * time instead of using a fixed frame count.
+ */
+#define COSYVOICE_SCHED_RESERVE_AUTO UINT32_MAX
+
+/**
  * @brief Flat parameters used when loading a model.
  *
  * The seven boolean options share one 32-bit word: `flags` is the raw bitmask
@@ -388,6 +396,7 @@ typedef struct cosyvoice_model_params
     int32_t  diffusion_steps;                 ///< Number of flow-matching diffusion steps. When `<= 0`, the value comes from the `decoder.diffusion_steps` GGUF metadata (which itself defaults to 10 when absent); otherwise it is clamped to the runtime maximum.
     uint32_t dit_kv_actual_fixed_slots;       ///< Number of physical device KV slots backing the fixed DiT KV slots. `0` means no sharing; clamped to `[1, dit_kv_fixed_slots]`.
     uint32_t dit_kv_actual_offloadable_slots; ///< Number of physical CPU KV buffers backing the offloadable DiT KV slots. `0` means no sharing; clamped to `[1, dit_kv_offloadable_slots]`.
+    uint32_t sched_reserve_frames;            ///< Mel frames to pre-reserve for the Flow scheduler and intermediate buffers at load. `0` disables; `COSYVOICE_SCHED_RESERVE_AUTO` derives `n_max_seq * token_mel_ratio`; `N > 0` is clamped to that maximum. Ignored when a DiT KV cache is configured. A valid `COSYVOICE_SCHED_RESERVE` takes precedence.
 } cosyvoice_model_params_t;
 
 // ----------------------------------------------------------------------------
@@ -543,10 +552,13 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model(const char* filename);
 
 /**
  * @brief Load a model context from a GGUF file using explicit model parameters.
+ * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`.
+ * @note `params` may be NULL, in which case `params_size` is ignored and defaults are used.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_with_params(
     const char*                       filename,
-    const cosyvoice_model_params_t*   params
+    const cosyvoice_model_params_t*   params,
+    size_t                            params_size
 );
 
 /**
@@ -562,6 +574,9 @@ COSYVOICE_API void                cosyvoice_free(cosyvoice_context_t ctx);
 
 /**
  * @brief Retrieve the effective model parameters of a loaded model.
+ * @note `sched_reserve_frames` reports the resolved reserved frame count (not
+ *       `COSYVOICE_SCHED_RESERVE_AUTO`); `0` means no reservation, including
+ *       when a DiT KV cache configuration skips the reservation.
  * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`.
  * @return True on success; false when `params` is null or `params_size` is not a released struct size.
  */

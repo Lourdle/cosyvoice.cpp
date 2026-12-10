@@ -107,10 +107,13 @@ COSYVOICE_API void cosyvoice_log_callback_default(enum ggml_log_level level, con
  * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
  *       releases it, on failure the loader frees it before returning `NULL`.
  * @note Set `n_threads` to 0 to use hardware concurrency when available.
+ * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`.
+ * @note `params` may be NULL, in which case `params_size` is ignored and defaults are used.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
     const char*                       filename,
     const cosyvoice_model_params_t*   params,
+    size_t                            params_size,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
 );
@@ -126,12 +129,15 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
  *       into `data` instead of copying them; the buffer needs no alignment (up to 31 leading bytes are skipped).
  *       It must stay valid and unchanged until `cosyvoice_free()` (including any context created by
  *       `cosyvoice_duplicate_context()`); other backends fall back to copying.
+ * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`.
+ * @note `params` may be NULL, in which case `params_size` is ignored and defaults are used.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
     const void*                       data,
     size_t                            size,
     bool                              zero_copy,
     const cosyvoice_model_params_t*   params,
+    size_t                            params_size,
     ggml_backend_t                    backend,
     uint32_t                          n_threads
 );

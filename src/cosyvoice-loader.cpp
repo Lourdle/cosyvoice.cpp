@@ -1699,12 +1699,17 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     shared->hift_overlap = hift.overlap_length();
 
     // Optional: pre-reserve the Flow compute buffers for a worst-case mel
-    // length. A value of zero derives the length from the context parameters;
-    // anything else is used directly and clamped to what the model can emit.
+    // length. `COSYVOICE_SCHED_RESERVE` overrides the model parameter when it
+    // parses to a non-negative frame count; `0`/`auto` derives the length from
+    // the context parameters, and anything else is clamped to what the model
+    // can emit.
     int64_t sched_reserve_frames = -1;
-    if (const char* text = std::getenv("COSYVOICE_SCHED_RESERVE"))
+    const char* sched_env = std::getenv("COSYVOICE_SCHED_RESERVE");
+    int64_t sched_env_value = 0;
+    bool sched_env_valid = false;
+    if (sched_env)
     {
-        std::string_view value_text(text);
+        std::string_view value_text(sched_env);
         while (!value_text.empty() && std::isspace(static_cast<unsigned char>(value_text.front())))
             value_text.remove_prefix(1);
         while (!value_text.empty() && std::isspace(static_cast<unsigned char>(value_text.back())))
@@ -1716,9 +1721,30 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         {
             cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, format_pooled(
                 "ignoring invalid COSYVOICE_SCHED_RESERVE=\"{}\": expected a non-negative mel frame count.\n",
-                text).c_str());
+                sched_env).c_str());
         }
-        else if (shared->params.dit_kv_fixed_slots + shared->params.dit_kv_offloadable_slots != 0)
+        else
+        {
+            sched_env_valid = true;
+            sched_env_value = value;
+        }
+    }
+
+    const bool dit_kv_configured =
+        shared->params.dit_kv_fixed_slots + shared->params.dit_kv_offloadable_slots != 0;
+    const auto derived_sched_frames =
+        static_cast<int64_t>(shared->params.n_max_seq) * cv3_shared->flow.token_mel_ratio;
+    const auto apply_sched_reserve = [&](int64_t value, const char* source)
+    {
+        sched_reserve_frames = value == 0 ? derived_sched_frames : std::min(value, derived_sched_frames);
+        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, format_pooled(
+            "sched reserve: enabled for {} mel frames ({}).\n",
+            sched_reserve_frames, source).c_str());
+    };
+
+    if (sched_env_valid)
+    {
+        if (dit_kv_configured)
         {
             // The KV-cached Flow path keeps the per-chunk graph size bounded already.
             cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO,
@@ -1726,12 +1752,27 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         }
         else
         {
-            const auto derived = static_cast<int64_t>(shared->params.n_max_seq) * cv3_shared->flow.token_mel_ratio;
-            sched_reserve_frames = value == 0 ? derived : std::min(value, derived);
-            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, format_pooled(
-                "sched reserve: enabled for {} mel frames ({}).\n",
-                sched_reserve_frames,
-                value == 0 ? "derived from n_max_seq" : "from COSYVOICE_SCHED_RESERVE").c_str());
+            if (shared->params.sched_reserve_frames != 0)
+                cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO,
+                    "sched reserve: COSYVOICE_SCHED_RESERVE takes precedence over sched_reserve_frames.\n");
+            apply_sched_reserve(sched_env_value,
+                sched_env_value == 0 ? "derived from n_max_seq" : "from COSYVOICE_SCHED_RESERVE");
+        }
+    }
+    else if (shared->params.sched_reserve_frames != 0)
+    {
+        if (dit_kv_configured)
+        {
+            cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO,
+                "sched reserve: disabled because a DiT KV cache is configured.\n");
+        }
+        else if (shared->params.sched_reserve_frames == COSYVOICE_SCHED_RESERVE_AUTO)
+        {
+            apply_sched_reserve(0, "derived from n_max_seq");
+        }
+        else
+        {
+            apply_sched_reserve(shared->params.sched_reserve_frames, "from model params");
         }
     }
     shared->sched_reserve_frames = sched_reserve_frames;
