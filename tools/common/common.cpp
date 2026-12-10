@@ -14,11 +14,13 @@
 #include <chrono>
 #include <cctype>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <format>
 #include <iostream>
+#include <limits>
 #include <memory>
 
 std::string to_lower(std::string value)
@@ -82,6 +84,85 @@ bool parse_uint16_port(const std::string& value, uint16_t* result)
         return false;
     *result = static_cast<uint16_t>(parsed);
     return true;
+}
+
+bool parse_bool_arg(std::string_view value, bool* result)
+{
+    const auto lowered = to_lower(std::string(value));
+    if (lowered == "1" || lowered == "yes" || lowered == "true" || lowered == "on")
+    {
+        *result = true;
+        return true;
+    }
+    if (lowered == "0" || lowered == "no" || lowered == "false" || lowered == "off")
+    {
+        *result = false;
+        return true;
+    }
+    return false;
+}
+
+bool parse_size_arg(std::string_view value, uint64_t* result)
+{
+    if (value.empty())
+        return false;
+
+    uint64_t number = 0;
+    const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), number);
+    if (ec != std::errc{})
+        return false;
+
+    if (ptr == value.data() + value.size())
+    {
+        *result = number;
+        return true;
+    }
+
+    const auto suffix = to_lower(std::string(ptr, value.data() + value.size()));
+    uint64_t multiplier = 0;
+    if (suffix == "k" || suffix == "kb" || suffix == "kib")
+        multiplier = 1024ull;
+    else if (suffix == "m" || suffix == "mb" || suffix == "mib")
+        multiplier = 1024ull * 1024ull;
+    else if (suffix == "g" || suffix == "gb" || suffix == "gib")
+        multiplier = 1024ull * 1024ull * 1024ull;
+    else
+        return false;
+
+    if (number > (std::numeric_limits<uint64_t>::max)() / multiplier)
+        return false;
+
+    *result = number * multiplier;
+    return true;
+}
+
+bool parse_sched_reserve_arg(std::string_view value, uint32_t* frames)
+{
+    if (to_lower(std::string(value)) == "auto")
+    {
+        *frames = 0;
+        return true;
+    }
+    return parse_uint32_arg(value, frames);
+}
+
+bool is_sched_reserve_off_arg(std::string_view value)
+{
+    return to_lower(std::string(value)) == "off";
+}
+
+bool is_valid_sched_reserve_env(std::string_view value)
+{
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
+        value.remove_prefix(1);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
+        value.remove_suffix(1);
+    if (value.empty())
+        return false;
+
+    int64_t number = 0;
+    const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), number);
+    return ec == std::errc{} && ptr == value.data() + value.size() && number >= 0;
 }
 
 std::string get_local_timestamp_ms()

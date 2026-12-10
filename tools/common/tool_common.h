@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "common.h"
 
@@ -19,6 +19,11 @@ bool parse_float_arg(std::string_view value, float* result);
 bool parse_uint32_arg(std::string_view value, uint32_t* result);
 bool parse_int_arg(std::string_view value, int* result);
 bool parse_uint16_port(const std::string& value, uint16_t* result);
+bool parse_bool_arg(std::string_view value, bool* result);
+bool parse_size_arg(std::string_view value, uint64_t* result);
+bool parse_sched_reserve_arg(std::string_view value, uint32_t* frames);
+bool is_sched_reserve_off_arg(std::string_view value);
+bool is_valid_sched_reserve_env(std::string_view value);
 
 std::string get_local_timestamp_ms();
 bool read_line_utf8(std::string& line);

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "cosyvoice.h"
 #include "cosyvoice-lowlevel.h"
@@ -11,8 +11,20 @@
     #include "cosyvoice-audio.h"
 #endif
 
+#include <cstdio>
 #include <format>
 #include <memory>
+
+inline void print_build_info(const char* program)
+{
+    std::printf("%s %s (commit %s) | platform %s | compiler %s | config %s\n",
+        program,
+        cosyvoice_get_version_string(),
+        cosyvoice_get_build_commit(),
+        cosyvoice_get_build_platform(),
+        cosyvoice_get_build_compiler(),
+        cosyvoice_get_build_config());
+}
 
 template <typename T, auto deleter>
 struct tool_deleter { void operator()(T* ptr) const noexcept { deleter(ptr); } };
