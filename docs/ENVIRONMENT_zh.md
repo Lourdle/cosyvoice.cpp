@@ -141,7 +141,7 @@ COSYVOICE_STAGE_TIMING=1 cosyvoice-cli --model model.gguf --prompt-speech prompt
 
 预留长度是计算内存的固定开销：即使短请求，调度器缓冲也会预先增长到该最坏情况（参考模型约每帧 0.7 MiB）。请按预期的最长音频来设置；超过预留的请求仍可正常工作，只是像以前一样继续增长缓冲。配置了 DiT KV cache（`dit_kv_fixed_slots`/`dit_kv_offloadable_slots`）时会跳过预留，因为该路径下每 chunk 的图尺寸本就有界。
 
-在 CLI 上可使用 `--sched-reserve <frames|auto|off>`（`auto` 等同于 `0`；`off` 关闭预留）；`cosyvoice-server` 也接受该参数，并作用于启动加载以及 WebUI 模型加载。CLI 默认不预留，server 在 API 模式下默认使用 `auto`，WebUI 模式默认不预留；`--sched-reserve off` 可在 API 模式下显式关闭，传入帧数或 `auto` 可在默认关闭的场景下启用。若同时设置环境变量与 `--sched-reserve`，工具会打印警告：有效值优先，无效值会被忽略并改用该参数。预留无法满足时会直接以错误结束加载，而不是忽略预留继续运行：CLI 退出，server 在 API 模式下拒绝启动、在 WebUI 模式下报告加载失败，从而让内存问题在加载期暴露，而不是等到请求中途。
+在 CLI 上可使用 `--sched-reserve <frames|auto|off>`（`auto` 等同于 `0`；`off` 关闭预留）；`cosyvoice-server` 也接受该参数，并作用于启动加载以及 WebUI 模型加载。CLI 默认不预留，server 在 API 模式下默认使用 `auto`，WebUI 模式默认不预留；`--sched-reserve off` 可在 API 模式下显式关闭，传入帧数或 `auto` 可在默认关闭的场景下启用。预留生效时，工具无需开启详细日志就会打印一条简洁摘要：CLI 在模型信息中增加 `sched_reserve` 行，`cosyvoice-server` 在启动横幅中按 worker 增加一行，WebUI 的已加载模型信息与 `GET /status`（`sched_reserve_frames`/`sched_reserve_mib`）会显示帧数与估算 MiB。若同时设置环境变量与 `--sched-reserve`，工具会打印警告：有效值优先，无效值会被忽略并改用该参数。预留无法满足时会直接以错误结束加载，而不是忽略预留继续运行：CLI 退出，server 在 API 模式下拒绝启动、在 WebUI 模式下报告加载失败，从而让内存问题在加载期暴露，而不是等到请求中途。
 
 `sched_reserve_frames` 是 API 调用方的主开关：`0` 表示禁用，`COSYVOICE_SCHED_RESERVE_AUTO` 表示按推导长度预留，`N > 0` 表示预留 `N` 帧。有效的 `COSYVOICE_SCHED_RESERVE` 优先于它，CLI/server 的 `--sched-reserve` 选项只是写入该模型参数（`off` 写入 `0`）。环境变量未设置（或非法）且模型参数为 `0` 时不进行预留；CLI 与 WebUI 模式使用该默认值，而 server 的 API 模式默认使用 `COSYVOICE_SCHED_RESERVE_AUTO`。
 

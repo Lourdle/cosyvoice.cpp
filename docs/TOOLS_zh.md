@@ -323,7 +323,7 @@ WebUI 是一个现代化的单页应用，提供以下功能：
 | `--max-llm-len <value>` | LLM 最大序列长度，默认 `4096`。 |
 | `--threads, -j <value>` | CPU 线程数，默认 `0`（硬件并发数）。 |
 | `--memory-pool <size>` | 预分配进程级 C++ 容器内存池。支持字节数或 `K`/`M`/`G` 后缀（例如 `64MiB`）；`0` 禁用。默认 `0`（或 `COSYVOICE_MEMORY_POOL_BYTES`，有效时优先）。 |
-| `--sched-reserve <frames\|auto\|off>` | 在模型加载时为最坏 mel 长度预留 Flow 调度器与中间缓冲。`auto`/`0` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会截断到该上限；`off` 关闭。默认在 API 模式下为 `auto`，WebUI 模式下关闭（或 `COSYVOICE_SCHED_RESERVE`，有效时优先）。预留失败会导致模型加载失败。配置了 DiT KV cache 时跳过。 |
+| `--sched-reserve <frames\|auto\|off>` | 在模型加载时为最坏 mel 长度预留 Flow 调度器与中间缓冲。`auto`/`0` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会截断到该上限；`off` 关闭。默认在 API 模式下为 `auto`，WebUI 模式下关闭（或 `COSYVOICE_SCHED_RESERVE`，有效时优先）。预留失败会导致模型加载失败。配置了 DiT KV cache 时跳过。启用时，启动横幅会按 worker 报告解析后的帧数与估算 MiB。 |
 | `--concurrency, -c <value>` | 并发请求槽数，默认 `1`（仅 API 模式；WebUI 模式始终为单槽）。 |
 | `--inference-buffer-policy <shared\|balanced\|dedicated>` | 推理缓冲区策略，默认 `dedicated`。 |
 | `--llm-kv-cache-type <f32\|f16\|bf16\|f8_e4m3\|q8_0\|q5_1\|q5_0\|q4_1\|q4_0\|k=<type>,v=<type>[,fallback=<type>]>` | LLM KV cache 类型。单一类型（如 `q8_0`）为 K 和 V 使用相同格式。默认 `k=q8_0,v=q4_0,fallback=q8_0`。 |
@@ -576,7 +576,7 @@ DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反�
 其他字段：
 - `llm_use_flash_attn`、`flow_use_flash_attn`：`true`/`false`，Flash Attention 开关。
 - `llm_weight_fusion`、`dit_weight_fusion`：`true`/`false`，注意力权重融合开关。缺省为服务端 `--llm-weight-fusion` / `--dit-weight-fusion` 的值；加载时的生效值通过 `GET /status`（`llm_weight_fusion`、`dit_weight_fusion`）返回，`GET /model/defaults` 则以 `default_llm_weight_fusion` / `default_dit_weight_fusion` 返回服务端默认值。该标志在加载时固定——修改需卸载并重新加载模型。
-- 调度器预留不是请求字段：WebUI 加载模型时继承服务端启动时设置的进程级 `--sched-reserve`（或 `COSYVOICE_SCHED_RESERVE`）。WebUI 模式默认不预留，需传入该选项（或有效的 `COSYVOICE_SCHED_RESERVE`）才会启用。预留无法满足时加载失败并返回错误。
+- 调度器预留不是请求字段：WebUI 加载模型时继承服务端启动时设置的进程级 `--sched-reserve`（或 `COSYVOICE_SCHED_RESERVE`）。WebUI 模式默认不预留，需传入该选项（或有效的 `COSYVOICE_SCHED_RESERVE`）才会启用。预留无法满足时加载失败并返回错误。已加载模型信息与 `GET /status` 会返回 `sched_reserve_frames` 与 `sched_reserve_mib`，server 控制台也会在加载时记录解析结果。
 - `strict_seed_mode`：`true`/`false`，严格 seed 遵循开关（相同 sampler seed 生成完全一致的音频）。缺省为服务端 `--strict-seed` 的值；生效值通过 `GET /model/defaults`（`strict_seed_mode`）与 `GET /status`（`strict_seed`）返回。该标志在加载时固定——修改需卸载并重新加载模型。
 - `dit_kv_cache_type`：DiT KV cache 类型（格式同 `k_cache_type`）。
 - `dit_kv_fixed_slots`：固定 DiT KV cache 槽位数（0 = 禁用）。每个固定步独占一个设备槽位，映射到扩散步尾部。
@@ -895,7 +895,7 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 - `--max-llm-len <value>`：LLM 最大输入 token 数（`n_max_seq`），默认 `4096`，必须为正整数。
 - `--threads, -j <value>`：模型推理使用的 CPU 线程数，必须是无符号 32 位整数；默认 `0`（使用当前硬件并发数）。
 - `--memory-pool <size>`：为内部 C++ 容器预分配进程级内存池。接受字节数或 `K`/`M`/`G` 二进制后缀（如 `64MiB`）；`0` 关闭。默认 `0`（或 `COSYVOICE_MEMORY_POOL_BYTES` 环境变量，有效值时优先）。在运行时初始化时生效（早于模型加载）；`--list-backends` 与 `--frontend-only` 下忽略。
-- `--sched-reserve <frames|auto|off>`：在模型加载时为最坏 mel 长度预留 Flow 调度器与中间缓冲。`auto`/`0` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会截断到该上限；`off` 关闭预留。默认关闭（或 `COSYVOICE_SCHED_RESERVE` 环境变量，有效时优先）。仅在加载模型时生效；`--list-backends` 与 `--frontend-only` 下忽略。预留失败会导致模型加载失败；配置了 DiT KV cache 时跳过预留。
+- `--sched-reserve <frames|auto|off>`：在模型加载时为最坏 mel 长度预留 Flow 调度器与中间缓冲。`auto`/`0` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会截断到该上限；`off` 关闭预留。默认关闭（或 `COSYVOICE_SCHED_RESERVE` 环境变量，有效时优先）。仅在加载模型时生效；`--list-backends` 与 `--frontend-only` 下忽略。预留失败会导致模型加载失败；配置了 DiT KV cache 时跳过预留。启用时，CLI 会在模型信息中打印 `sched_reserve` 行（帧数与估算 MiB）；使用 `--sched-reserve off` 可去除该行。
 - `--llm-kv-cache-type <f32|f16|bf16|f8_e4m3|q8_0|q5_1|q5_0|q4_1|q4_0|k=<type>,v=<type>[,fallback=<type>]>`：LLM KV cache 类型。单一类型（如 `q8_0`）为 K 和 V 使用相同格式。可使用独立 K/V 类型（如 `k=q8_0,v=q4_0`）指定不同格式。默认 `k=q8_0,v=q4_0,fallback=q8_0`。16 位存储优先用 `f16`（尾数更多、后端支持更广）；仅当模型激活值过大导致 `f16` 溢出时才用 `bf16`，以精度换取 fp32 级动态范围。
 - `--inference-buffer-policy <shared|balanced|dedicated>`：推理缓冲区策略。仅在交互模式下生效；非交互模式始终使用 `shared` 以最小化内存占用并获得最快的单次合成速度。默认 `dedicated`。
 - `--mode <zero-shot|instruct|cross-lingual>`：TTS 模式。默认按 `--instruction` 自动判定。
