@@ -952,6 +952,10 @@ static void print_tts_runtime_info(
         print_kv_line_u32("chunk_tokens", cosyvoice_get_chunk_tokens(ctx));
     }
     print_kv_line_string("buffer_policy", inference_buffer_policy_to_string(context_params.inference_buffer_policy));
+    if (context_params.sched_reserve_frames != 0)
+        print_kv_line_string("sched_reserve",
+            std::format("{} (--sched-reserve off disables)",
+                describe_sched_reserve(ctx, context_params.sched_reserve_frames)).c_str());
     print_kv_line_string("llm_use_flash_attn", enabled_to_string(context_params.llm_use_flash_attn));
     print_kv_line_string("flow_use_flash_attn", enabled_to_string(context_params.flow_use_flash_attn));
     if (log_level == cli_log_level::verbose)
