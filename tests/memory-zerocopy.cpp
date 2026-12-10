@@ -92,7 +92,7 @@ size_t tensor_alignment(const options& opt)
 bool load_rejected(const options& opt, const void* data, size_t size, bool zero_copy)
 {
     const cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
-        data, size, zero_copy, nullptr, nullptr, opt.threads);
+        data, size, zero_copy, nullptr, 0, nullptr, opt.threads);
     if (ctx)
     {
         cosyvoice_free(ctx);
@@ -109,7 +109,7 @@ bool load_rejected_with_backend(const options& opt, const void* data, size_t siz
         return true; // device unavailable; `run` reports it
 
     const cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
-        data, size, true, nullptr, backend, opt.threads);
+        data, size, true, nullptr, 0, backend, opt.threads);
     if (ctx)
     {
         cosyvoice_free(ctx);
@@ -123,7 +123,7 @@ bool load_rejected_with_backend(const options& opt, const void* data, size_t siz
 bool load_with_default_params(const options& opt, const void* data, size_t size)
 {
     const cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
-        data, size, true, nullptr, nullptr, opt.threads);
+        data, size, true, nullptr, 0, nullptr, opt.threads);
     if (!ctx)
         return false;
 
@@ -150,7 +150,7 @@ bool run(const options& opt, const void* data, size_t size, bool zero_copy, resu
     }
 
     cosyvoice_context_t ctx = cosyvoice_load_model_from_memory(
-        data, size, zero_copy, &params, backend, opt.threads);
+        data, size, zero_copy, &params, sizeof(params), backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s from memory\n", opt.model);

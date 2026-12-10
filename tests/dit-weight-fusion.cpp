@@ -167,7 +167,7 @@ static bool run_token2wav(
     params.diffusion_steps = 4;
 
     std::fprintf(stderr, "fusion=%d: loading model\n", fusion ? 1 : 0);
-    auto ctx = cosyvoice_load_model_ext(model, &params, backend, 4);
+    auto ctx = cosyvoice_load_model_ext(model, &params, sizeof(params), backend, 4);
     if (!ctx)
         return false;
     std::unique_ptr<cosyvoice_context, decltype(&cosyvoice_free)> ctx_owner(ctx, cosyvoice_free);

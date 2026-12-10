@@ -1,4 +1,4 @@
-// Deleting the model file while a zero-copy context is alive must be safe.
+﻿// Deleting the model file while a zero-copy context is alive must be safe.
 //
 // The test copies the given model to a work file, loads that copy on a CPU
 // backend (weights are used in place from the file mapping), synthesizes once,
@@ -96,7 +96,7 @@ bool run(const options& opt, bool& zero_copy, size_t& file_size, captured& cap)
         return false;
     }
 
-    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.work, &params, backend, opt.threads);
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.work, &params, sizeof(params), backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.work);

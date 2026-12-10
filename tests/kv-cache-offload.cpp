@@ -1,4 +1,4 @@
-// Model-backed regression for the KV cache offload paths.
+﻿// Model-backed regression for the KV cache offload paths.
 //
 // Phase 1 loads the model with the dedicated buffer policy and two offloadable
 // DiT KV slots: it checks that the offloaded DiT cache is reported by
@@ -81,7 +81,7 @@ int run_phase(const options& opt, const char* name, bool dit_offload)
         std::fprintf(stderr, "%s: backend %s unavailable\n", name, opt.device);
         return 2;
     }
-    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params, backend, opt.threads);
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params, sizeof(params), backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "%s: failed to load %s\n", name, opt.model);

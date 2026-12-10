@@ -96,7 +96,7 @@ static bool run_forward(const char* model, const char* backend_name, bool fusion
     params.n_max_seq = 128;
     params.n_batch = 16;
 
-    auto ctx = cosyvoice_load_model_ext(model, &params, backend, 4);
+    auto ctx = cosyvoice_load_model_ext(model, &params, sizeof(params), backend, 4);
     if (!ctx)
         return false;
     result.fusion_log = fusion_log;

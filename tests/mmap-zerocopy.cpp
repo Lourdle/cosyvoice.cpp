@@ -1,4 +1,4 @@
-// CPU mmap zero-copy weights regression.
+﻿// CPU mmap zero-copy weights regression.
 //
 // The runtime uses the model file mapping in place on CPU backends, so the
 // weights are not copied into a separate CPU buffer. This test loads the model
@@ -88,7 +88,7 @@ bool run(const options& opt, result& out)
         return false;
     }
 
-    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params, backend, opt.threads);
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params, sizeof(params), backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.model);

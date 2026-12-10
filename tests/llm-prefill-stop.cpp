@@ -1,4 +1,4 @@
-// Model-backed regression for stopping the LLM while it prefills a prompt.
+﻿// Model-backed regression for stopping the LLM while it prefills a prompt.
 //
 // A long text (thousands of tokens) makes the prefill span several n_batch
 // batches. A worker thread requests a stop while the prefill is running. The
@@ -60,7 +60,7 @@ int run(const options& opt)
         return 2;
     }
 
-    cosyvoice_context_handle ctx(cosyvoice_load_model_ext(opt.model, &params, backend, opt.threads));
+    cosyvoice_context_handle ctx(cosyvoice_load_model_ext(opt.model, &params, sizeof(params), backend, opt.threads));
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.model);

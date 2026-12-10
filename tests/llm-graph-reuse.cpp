@@ -1,4 +1,4 @@
-// Model-backed regression for embedding-index lifetime in reused LLM graphs.
+﻿// Model-backed regression for embedding-index lifetime in reused LLM graphs.
 #include "cosyvoice.h"
 #include "cosyvoice-lowlevel.h"
 #include "tool_common.h"
@@ -37,7 +37,7 @@ int tool_entry(int argc, char** argv)
     std::vector<float> actual, expected;
     params.sampler = capture_probs;
     params.sampler_ctx = &actual;
-    auto ctx = cosyvoice_load_model_ext(argv[1], &params, backend, 4);
+    auto ctx = cosyvoice_load_model_ext(argv[1], &params, sizeof(params), backend, 4);
     if (!ctx) return 2;
     std::unique_ptr<cosyvoice_context, decltype(&cosyvoice_free)> owner(ctx, cosyvoice_free);
     const auto* weight = cosyvoice_get_speech_token_embed_weight(ctx);

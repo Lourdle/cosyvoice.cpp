@@ -1,4 +1,4 @@
-// In-process streaming TTS test: no server, no HTTP.
+﻿// In-process streaming TTS test: no server, no HTTP.
 // Runs one streaming generation and one non-streaming generation with the
 // same seed/prompt, reports chunk boundary steps and the deviation from the
 // non-streaming render, and saves both to wav.
@@ -152,7 +152,7 @@ int tool_entry(int argc, char** argv)
     params_v4.diffusion_steps = opt.diffusion_steps;
     params_v4.strict_seed_mode = true;
     params_v4.seed = opt.seed;
-    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params_v4, backend, opt.threads);
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params_v4, sizeof(params_v4), backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.model);
