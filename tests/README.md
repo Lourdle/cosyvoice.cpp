@@ -11,7 +11,7 @@ exception: it builds its own tiny GGUF buffers and needs no model or backend.
 
 ```sh
 cmake -S . -B build -DCOSYVOICE_BUILD_TESTS=ON
-cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete test-memory-zerocopy test-gguf-parser
+cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete test-memory-zerocopy test-gguf-parser test-sched-reserve
 ```
 
 The executables land in `build/bin/<config>/` next to the shared library they
@@ -342,3 +342,25 @@ build/bin/test-memory-pool zero
 ```
 
 Each mode prints `PASS` on success.
+
+## `test-sched-reserve`
+
+Regression for `cosyvoice_model_params_t::sched_reserve_frames` and the
+`COSYVOICE_SCHED_RESERVE` precedence. It loads the model once per case with a
+small `n_max_seq` and checks the effective value reported by
+`cosyvoice_get_model_params()`:
+
+- an unknown `params_size` is rejected before the weights are loaded;
+- `COSYVOICE_SCHED_RESERVE_AUTO` derives a positive frame count;
+- a small `N > 0` is used as-is;
+- an `N` above the derived maximum is clamped below `N`;
+- a valid environment variable overrides the model parameter;
+- an invalid environment variable is ignored and the model parameter wins;
+- `0` with no environment variable disables the reservation.
+
+```sh
+build/bin/test-sched-reserve /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU 8
+```
+
+The model is loaded several times, so a small, quantized model keeps the run
+fast. It prints `PASS` on success.

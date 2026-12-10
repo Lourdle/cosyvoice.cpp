@@ -40,3 +40,7 @@ target_link_libraries(test-gguf-parser PRIVATE common tools_common ggml)
 add_executable(test-memory-pool memory-pool.cpp)
 target_link_libraries(test-memory-pool PRIVATE cosyvoice common tools_common ggml)
 target_include_directories(test-memory-pool PRIVATE ../include)
+
+add_executable(test-sched-reserve sched-reserve.cpp)
+target_link_libraries(test-sched-reserve PRIVATE cosyvoice common tools_common ggml)
+target_include_directories(test-sched-reserve PRIVATE ../include)
