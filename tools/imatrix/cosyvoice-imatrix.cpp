@@ -1,4 +1,4 @@
-#ifdef _MSC_VER
+﻿#ifdef _MSC_VER
     #define _CRT_SECURE_NO_WARNINGS
 #endif
 
@@ -844,7 +844,7 @@ int tool_entry(int argc, char** argv)
     params.seed = opt.seed;
     params.diffusion_steps = 4;
 
-    const cosyvoice_context_handle ctx(cosyvoice_load_model_ext(opt.model, &params, backend, opt.threads));
+    const cosyvoice_context_handle ctx(cosyvoice_load_model_ext(opt.model, &params, sizeof(params), backend, opt.threads));
     if (!ctx)
     {
         fprintf(stderr, "Error: failed to load the model \"%s\".\n", opt.model);
