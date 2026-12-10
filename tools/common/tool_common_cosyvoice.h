@@ -208,6 +208,22 @@ inline const char* inference_buffer_policy_to_string(cosyvoice_inference_buffer_
     }
 }
 
+// Scheduler reservations are per worker and only surface in the loader's
+// verbose INFO logs, so the tools print a concise summary whenever one is
+// active. Returns an empty string when nothing is reserved.
+inline std::string describe_sched_reserve(cosyvoice_context_t ctx, uint32_t reserved_frames)
+{
+    if (!ctx || reserved_frames == 0)
+        return {};
+
+    cosyvoice_memory_usage_t usage = {};
+    cosyvoice_get_memory_usage(ctx, &usage);
+    return std::format("{} mel frames (sched {:.1f} MiB, token2wav {:.1f} MiB)",
+        reserved_frames,
+        bytes_to_mib(usage.buffers + usage.cpu_buffers),
+        bytes_to_mib(usage.token2wav));
+}
+
 inline std::string kv_cache_type_to_string(cosyvoice_kv_cache_type_t type)
 {
     if (COSYVOICE_IS_SEPARATE_KV_CACHE(type))
