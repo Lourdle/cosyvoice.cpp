@@ -46,6 +46,7 @@ option(COSYVOICE_NO_FRONTEND "Disable ONNX Runtime dependency" OFF)
 set(GGML_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ggml" CACHE PATH "Path to ggml source directory")
 set(ICU_PREBUILT_DIR "${CMAKE_BINARY_DIR}/_deps/icu" CACHE PATH "Path to custom prebuilt ICU")
 set(ORT_PREBUILT_DIR "${CMAKE_BINARY_DIR}/_deps/onnxruntime" CACHE PATH "Path to custom prebuilt ONNX Runtime")
+set(COSYVOICE_ORT_VERSION "" CACHE STRING "Pin the auto-downloaded ONNX Runtime version (e.g. 1.32.0); empty selects the highest release tag")
 set(FFMPEG_PREBUILT_DIR "${CMAKE_BINARY_DIR}/_deps/ffmpeg" CACHE PATH "Path to custom prebuilt FFmpeg")
 
 # -----------------------------------------------------------------------------

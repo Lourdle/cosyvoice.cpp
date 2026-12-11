@@ -99,6 +99,80 @@ function(cosyvoice_fetch_github_latest_tag REPO OUT_TAG)
   set(${OUT_TAG} "${CMAKE_MATCH_1}" PARENT_SCOPE)
 endfunction()
 
+# Highest released version tag of a repository (e.g. v1.32.0).
+#
+# /releases/latest reports a single tag that GitHub marks "latest"; it can be
+# a release with a non-version tag (e.g. microsoft/onnxruntime publishes
+# plugin-ep-cuda/v0.4.0) and gives no way to see newer version tags. Query the
+# tag list instead and compare vX.Y.Z numerically.
+function(cosyvoice_fetch_github_max_semver_tag REPO OUT_TAG)
+  string(REPLACE "/" "_" _repo_id "${REPO}")
+  set(_tags_json "${CMAKE_BINARY_DIR}/_deps/${_repo_id}_tags.json")
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+
+  # Authenticate when a token is available: unauthenticated API calls from
+  # shared CI runner IPs are easily rate limited (HTTP 403). HTTPHEADER takes
+  # one keyword per header.
+  set(_http_headers
+    "HTTPHEADER" "Accept: application/vnd.github+json"
+    "HTTPHEADER" "User-Agent: cosyvoice-cmake"
+  )
+  if(DEFINED ENV{GITHUB_TOKEN} AND NOT "$ENV{GITHUB_TOKEN}" STREQUAL "")
+    list(APPEND _http_headers "HTTPHEADER" "Authorization: Bearer $ENV{GITHUB_TOKEN}")
+  endif()
+
+  set(_download_code 1)
+  foreach(_attempt RANGE 1 3)
+    file(DOWNLOAD
+      "https://api.github.com/repos/${REPO}/tags?per_page=100"
+      "${_tags_json}"
+      STATUS _download_status
+      TIMEOUT 60
+      TLS_VERIFY ON
+      ${_http_headers}
+    )
+    list(GET _download_status 0 _download_code)
+    if(_download_code EQUAL 0)
+      break()
+    endif()
+    if(NOT _attempt EQUAL 3)
+      execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 2)
+    endif()
+  endforeach()
+
+  if(NOT _download_code EQUAL 0)
+    message(STATUS "Failed to query GitHub tags for ${REPO}: ${_download_status}")
+    set(${OUT_TAG} "" PARENT_SCOPE)
+    return()
+  endif()
+
+  file(READ "${_tags_json}" _tags_json_content)
+  string(REGEX MATCHALL
+    "\"name\"[ \t\r\n]*:[ \t\r\n]*\"v[0-9]+\\.[0-9]+\\.[0-9]+\""
+    _tag_entries "${_tags_json_content}")
+
+  set(_best_tag "")
+  set(_best_major -1)
+  set(_best_minor -1)
+  set(_best_patch -1)
+  foreach(_entry IN LISTS _tag_entries)
+    string(REGEX MATCH "v([0-9]+)\\.([0-9]+)\\.([0-9]+)" _tag_match "${_entry}")
+    set(_major "${CMAKE_MATCH_1}")
+    set(_minor "${CMAKE_MATCH_2}")
+    set(_patch "${CMAKE_MATCH_3}")
+    if(_major GREATER _best_major
+        OR (_major EQUAL _best_major AND _minor GREATER _best_minor)
+        OR (_major EQUAL _best_major AND _minor EQUAL _best_minor AND _patch GREATER _best_patch))
+      set(_best_major "${_major}")
+      set(_best_minor "${_minor}")
+      set(_best_patch "${_patch}")
+      set(_best_tag "v${_major}.${_minor}.${_patch}")
+    endif()
+  endforeach()
+
+  set(${OUT_TAG} "${_best_tag}" PARENT_SCOPE)
+endfunction()
+
 # 3. ICU
 if(NOT COSYVOICE_NO_ICU)
   if(NOT EXISTS "${ICU_PREBUILT_DIR}/include/unicode/utypes.h")
@@ -290,8 +364,44 @@ endif()
 
 # 4. ONNX Runtime
 if(NOT COSYVOICE_NO_FRONTEND)
-    if(NOT EXISTS "${ORT_PREBUILT_DIR}/include/onnxruntime_c_api.h")
-        find_package(onnxruntime QUIET)
+    if(COSYVOICE_ORT_VERSION AND NOT COSYVOICE_ORT_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+        message(FATAL_ERROR
+            "COSYVOICE_ORT_VERSION='${COSYVOICE_ORT_VERSION}' is not a version number (expected e.g. 1.32.0)")
+    endif()
+
+    set(_ORT_CACHED_VERSION "")
+    if(EXISTS "${ORT_PREBUILT_DIR}/VERSION_NUMBER")
+        file(READ "${ORT_PREBUILT_DIR}/VERSION_NUMBER" _ORT_CACHED_VERSION)
+        string(STRIP "${_ORT_CACHED_VERSION}" _ORT_CACHED_VERSION)
+    endif()
+
+    # Auto-downloaded trees carry VERSION_NUMBER, so they can be replaced when
+    # a different version is pinned. Custom directories without the marker are
+    # never deleted.
+    set(_ORT_PIN_REPLACE FALSE)
+    if(COSYVOICE_ORT_VERSION AND NOT _ORT_CACHED_VERSION STREQUAL COSYVOICE_ORT_VERSION)
+        if(_ORT_CACHED_VERSION)
+            set(_ORT_PIN_REPLACE TRUE)
+        elseif(EXISTS "${ORT_PREBUILT_DIR}/include/onnxruntime_c_api.h")
+            message(WARNING
+                "COSYVOICE_ORT_VERSION=${COSYVOICE_ORT_VERSION} was requested, but "
+                "${ORT_PREBUILT_DIR} has no VERSION_NUMBER; using it as-is")
+        endif()
+    endif()
+
+    if(NOT EXISTS "${ORT_PREBUILT_DIR}/include/onnxruntime_c_api.h" OR _ORT_PIN_REPLACE)
+        if(_ORT_PIN_REPLACE)
+            message(STATUS
+                "ONNX Runtime ${_ORT_CACHED_VERSION} in ${ORT_PREBUILT_DIR} does not match "
+                "COSYVOICE_ORT_VERSION=${COSYVOICE_ORT_VERSION}; re-downloading")
+            file(REMOVE_RECURSE "${ORT_PREBUILT_DIR}")
+        endif()
+
+        unset(onnxruntime_FOUND)
+        if(NOT COSYVOICE_ORT_VERSION)
+            find_package(onnxruntime QUIET)
+        endif()
+
         if(onnxruntime_FOUND)
             message(STATUS "Found ONNX Runtime via find_package")
             # find_package(onnxruntime) typically creates onnxruntime::onnxruntime,
@@ -312,17 +422,28 @@ if(NOT COSYVOICE_NO_FRONTEND)
         else()
             message(STATUS "ONNX Runtime not found. Downloading pre-built binaries to ${ORT_PREBUILT_DIR}...")
 
-            set(_ORT_FALLBACK_VERSION "1.24.4")
-            set(_ORT_RELEASE_TAG "")
-            cosyvoice_fetch_github_latest_tag("microsoft/onnxruntime" _ORT_RELEASE_TAG)
-
-            if(_ORT_RELEASE_TAG MATCHES "^v([0-9]+\.[0-9]+\.[0-9]+)$")
-                set(_ORT_VERSION "${CMAKE_MATCH_1}")
-                message(STATUS "ONNX Runtime latest release: tag=${_ORT_RELEASE_TAG}, version=${_ORT_VERSION}")
+            if(COSYVOICE_ORT_VERSION)
+                set(_ORT_VERSION "${COSYVOICE_ORT_VERSION}")
+                set(_ORT_RELEASE_TAG "v${_ORT_VERSION}")
+                message(STATUS "ONNX Runtime pinned to version=${_ORT_VERSION}")
             else()
-                set(_ORT_VERSION "${_ORT_FALLBACK_VERSION}")
-                set(_ORT_RELEASE_TAG "v${_ORT_FALLBACK_VERSION}")
-                message(STATUS "Failed to query latest ONNX Runtime release; falling back to version=${_ORT_VERSION}")
+                # GitHub's "latest" release may carry a non-version tag
+                # (plugin EPs) and only reports one version; take the highest
+                # vX.Y.Z tag instead.
+                set(_ORT_FALLBACK_VERSION "1.32.0")
+                set(_ORT_RELEASE_TAG "")
+                cosyvoice_fetch_github_max_semver_tag("microsoft/onnxruntime" _ORT_RELEASE_TAG)
+
+                if(_ORT_RELEASE_TAG MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)$")
+                    set(_ORT_VERSION "${CMAKE_MATCH_1}")
+                    message(STATUS "ONNX Runtime highest release: tag=${_ORT_RELEASE_TAG}, version=${_ORT_VERSION}")
+                else()
+                    set(_ORT_VERSION "${_ORT_FALLBACK_VERSION}")
+                    set(_ORT_RELEASE_TAG "v${_ORT_FALLBACK_VERSION}")
+                    message(WARNING
+                        "Failed to query ONNX Runtime releases; falling back to version=${_ORT_VERSION}. "
+                        "Pin a version with -DCOSYVOICE_ORT_VERSION=<x.y.z>.")
+                endif()
             endif()
 
             if(WIN32)
@@ -361,6 +482,8 @@ if(NOT COSYVOICE_NO_FRONTEND)
                 message(FATAL_ERROR "Failed to download ONNX Runtime from ${ORT_URL}")
             endif()
         endif()
+    elseif(_ORT_CACHED_VERSION)
+        message(STATUS "Using cached ONNX Runtime ${_ORT_CACHED_VERSION} from ${ORT_PREBUILT_DIR}")
     endif()
 
     if(EXISTS "${ORT_PREBUILT_DIR}/include/onnxruntime_c_api.h")
