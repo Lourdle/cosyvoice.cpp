@@ -94,6 +94,7 @@ cmake -B build -DGGML_METAL=ON
 | `GGML_SOURCE_DIR=<path>` | Path to GGML sources (default: `vendor/ggml`). If missing, CMake auto-clones. |
 | `ICU_PREBUILT_DIR=<path>` | Path to ICU prebuilt binaries (default: `<build_dir>/_deps/icu`) |
 | `ORT_PREBUILT_DIR=<path>` | Path to ONNX Runtime prebuilt binaries (default: `<build_dir>/_deps/onnxruntime`) |
+| `COSYVOICE_ORT_VERSION=<x.y.z>` | Pin the auto-downloaded ONNX Runtime version (default: highest `vX.Y.Z` release tag) |
 | `FFMPEG_PREBUILT_DIR=<path>` | Path to FFmpeg prebuilt binaries |
 | `SIMDE_INCLUDE_DIR=<path>` | SIMDe headers for ARM64/aarch64 (including Android cross-compilation) — see [SIMDe (SIMD Everywhere)](#simde-simd-everywhere) |
 
@@ -137,7 +138,7 @@ The top-level CMake project resolves dependencies in this order:
 - **PCRE2**: Built from `vendor/pcre2` as static libraries (`pcre2-8`, `pcre2-16`).
 - **GGML**: Uses `GGML_SOURCE_DIR` (default: `vendor/ggml`). If missing, CMake clones `https://github.com/ggml-org/ggml.git` automatically.
 - **ICU** (used by text normalization unless disabled with `COSYVOICE_NO_ICU`): Resolution order: `ICU_PREBUILT_DIR` → `find_package(ICU)` → Windows auto-download → system ICU on Linux/macOS.
-- **ONNX Runtime** (used by the frontend unless disabled with `COSYVOICE_NO_FRONTEND`): Resolution order: `ORT_PREBUILT_DIR` → `find_package(onnxruntime)` → auto-download.
+- **ONNX Runtime** (used by the frontend unless disabled with `COSYVOICE_NO_FRONTEND`): Resolution order: `ORT_PREBUILT_DIR` → `find_package(onnxruntime)` → auto-download. Auto-download uses the highest `vX.Y.Z` release tag; set `COSYVOICE_ORT_VERSION` to pin a version.
 
 On Windows, prebuilt dependency DLLs are copied next to built executables.
 

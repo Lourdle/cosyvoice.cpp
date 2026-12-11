@@ -94,6 +94,7 @@ cmake -B build -DGGML_METAL=ON
 | `GGML_SOURCE_DIR=<path>` | GGML 源码路径（默认 `vendor/ggml`），目录不存在时自动克隆 |
 | `ICU_PREBUILT_DIR=<path>` | ICU 预编译二进制路径（默认 `<build_dir>/_deps/icu`） |
 | `ORT_PREBUILT_DIR=<path>` | ONNX Runtime 预编译二进制路径（默认 `<build_dir>/_deps/onnxruntime`） |
+| `COSYVOICE_ORT_VERSION=<x.y.z>` | 固定自动下载的 ONNX Runtime 版本（默认取 `vX.Y.Z` 中版本号最高的 release tag） |
 | `FFMPEG_PREBUILT_DIR=<path>` | FFmpeg 预编译二进制路径 |
 | `SIMDE_INCLUDE_DIR=<path>` | ARM64/aarch64（含 Android 交叉编译）的 SIMDe 头文件目录（可选，未提供时自动降级为纯标量）——见 [SIMDe（SIMD Everywhere）](#simdesimd-everywhere) |
 
@@ -137,7 +138,7 @@ cmake -B build-noplay -DCMAKE_BUILD_TYPE=Release -DCOSYVOICE_CLI_NO_PLAYBACK=ON
 - **PCRE2**：从 `vendor/pcre2` 构建静态库（`pcre2-8`、`pcre2-16`）。
 - **GGML**：使用 `GGML_SOURCE_DIR`（默认 `vendor/ggml`）。若目录不存在，会自动克隆 `https://github.com/ggml-org/ggml.git`。
 - **ICU**（用于文本规范化，除非通过 `COSYVOICE_NO_ICU` 关闭）：解析顺序：`ICU_PREBUILT_DIR` → `find_package(ICU)` → Windows 自动下载 → Linux/macOS 使用系统 ICU。
-- **ONNX Runtime**（用于前端，除非通过 `COSYVOICE_NO_FRONTEND` 关闭）：解析顺序：`ORT_PREBUILT_DIR` → `find_package(onnxruntime)` → 自动下载。
+- **ONNX Runtime**（用于前端，除非通过 `COSYVOICE_NO_FRONTEND` 关闭）：解析顺序：`ORT_PREBUILT_DIR` → `find_package(onnxruntime)` → 自动下载。自动下载取 `vX.Y.Z` 中版本号最高的 release tag；可用 `COSYVOICE_ORT_VERSION` 固定版本。
 
 Windows 下预编译依赖 DLL 会复制到可执行文件旁。
 
