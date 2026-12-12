@@ -61,7 +61,7 @@ This project provides:
 | **Text Splitting & Fade-in** | Smart text splitting for long inputs and configurable output fade-in postprocessing |
 | **Multiple Backends** | CPU, CUDA, Metal, Vulkan, SYCL (see [Backend Test Status](#backend-test-status)) |
 | **Adaptive SIMD Dispatch** | CPU DSP hot paths are compiled into per-ISA tiers (scalar, SSE4.2, AVX, AVX2+FMA3, AVX-512, AVX10.1) and selected at runtime — see [docs/SIMD.md](docs/SIMD.md) |
-| **Cross-Platform** | Windows (x64), Linux (x86_64), macOS (arm64) — all tested in CI |
+| **Cross-Platform** | Windows (x64, arm64), Linux (x86_64, arm64), macOS (arm64) — all tested in CI |
 
 ## Quick Start
 
@@ -75,7 +75,7 @@ On every platform a release contains the `cosyvoice` binaries and the frontend/a
 
 Sanity check: run `cosyvoice-cli --list-backends`. It prints the backends that were actually loaded from that directory, and the names it prints are what `--backend` accepts. An empty list — or a list without your GPU backend — means the GGML libraries are in the wrong place or too old.
 
-> **System libraries:** the `icu=ON` and `audio=FFMPEG` variants link `libicuuc`/`libicui18n` and `libav*`/`libswresample` dynamically, and those are stripped from the archive — install them (or drop them in next to the executables). The `no_icu`, `miniaudio` and `no_audio` variants need nothing beyond GGML.
+> **System libraries:** the `icu=ON` and `audio=FFMPEG` variants link `libicuuc`/`libicui18n` and `libav*`/`libswresample` dynamically, and those are stripped from the archive — install them (or drop them in next to the executables). The `no_icu` and `miniaudio` variants need nothing beyond GGML.
 
 > **GGML version requirement:** use the GGML libraries from a `llama.cpp` release that ships **GGML 1.x** (built after GGML v1.0.0, 2026-11-13). GGML 1.0 pruned the deprecated public API and bumped the library SONAME to 1 (`libggml.so.1` / `libggml.1.dylib`), so 0.x libraries are incompatible: on Linux/macOS they fail to load (SONAME mismatch), and on Windows they load but dispatch ops incorrectly — GGML 1.0 removed legacy op enum entries, shifting the remaining op values — which crashes or produces garbage output. This also covers the older macOS Metal requirement — the `GGML_OP_PAD` kernel must support beg (left) padding, which upstream added in [ggml-org/llama.cpp#29561](https://github.com/ggml-org/llama.cpp/pull/29561) and which every 1.x build includes.
 
