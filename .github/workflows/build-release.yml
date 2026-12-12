@@ -136,12 +136,16 @@ jobs:
               # Match llama.cpp's Windows release layout: backends become loadable
               # modules (ggml-cpu-<isa>.dll) instead of a link-time ggml-cpu.dll,
               # so the artifact can reuse the GGML libraries a user drops in from
-              # a llama.cpp release. GGML_NATIVE=OFF is required by
-              # GGML_BACKEND_DL.
+              # a llama.cpp release. GGML_NATIVE=OFF is required on x86 by
+              # GGML_BACKEND_DL; MSVC on ARM64 is the opposite and cannot build
+              # ggml-cpu without NATIVE=ON. NATIVE only stamps host CPU features
+              # onto the ggml-cpu module, which is deleted from every artifact
+              # anyway. It needs a native ARM64 runner: the probes execute.
               # GGML_CPU_ALL_VARIANTS is deliberately NOT set: it would compile
               # ggml-cpu once per ISA (9 on MSVC x64), and every one of those
               # modules is deleted from the artifact again.
-              $cmakeArgs += @("-DGGML_BACKEND_DL=ON", "-DGGML_NATIVE=OFF")
+              $native = if ("${{ matrix.arch }}" -eq "arm64") { "ON" } else { "OFF" }
+              $cmakeArgs += @("-DGGML_BACKEND_DL=ON", "-DGGML_NATIVE=$native")
               
               if ($env:SIMDE_INCLUDE_DIR) { $cmakeArgs += "-DSIMDE_INCLUDE_DIR=$env:SIMDE_INCLUDE_DIR" }
               if ($i -eq "OFF") { $cmakeArgs += "-DCOSYVOICE_NO_ICU=ON" } else { $cmakeArgs += "-DCOSYVOICE_NO_ICU=OFF" }
