@@ -247,7 +247,7 @@ struct CausalConditionalCFM
     };
 
     DiTContext prepare_context(ggml_context* ctx, ggml_tensor* mu, ggml_tensor* spks, ggml_tensor* cond) const;
-    std::array<float, 2> get_t_and_dt(ggml_context* ctx, int step) const;
+    std::array<float, 2> get_t_and_dt(int step) const;
     ggml_tensor* build_cgraph_one_step(ggml_context* ctx, const DiTContext& ditctx, int step, ggml_backend_op_capabilities capabilities, int64_t cut_len, ggml_tensor*& t_tensor, ggml_tensor*& position_ids, ggml_cgraph* gf, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask) const;
 };
 

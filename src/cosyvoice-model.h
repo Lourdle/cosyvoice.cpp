@@ -156,61 +156,61 @@ struct cosyvoice_model : virtual cosyvoice_model_context, virtual cosyvoice_obje
 
     virtual void load(gguf_loader& loader) = 0;
 
-    uint32_t get_worker_no();
-    uint32_t get_n_workers();
-    void request_stop();
-    bool is_stop_requested();
+    uint32_t get_worker_no() override;
+    uint32_t get_n_workers() override;
+    void request_stop() override;
+    bool is_stop_requested() override;
 
-    uint32_t llm_get_kv_cache_len();
-    bool llm_set_kv_cache_len(uint32_t len);
-    void llm_offload_kv_cache();
-    void llm_load_kv_cache();
+    uint32_t llm_get_kv_cache_len() override;
+    bool llm_set_kv_cache_len(uint32_t len) override;
+    void llm_offload_kv_cache() override;
+    void llm_load_kv_cache() override;
 
-    int llm_sample_token();
-    void llm_accept_token(int token);
-    void llm_clear_accepted_tokens();
-    uint32_t llm_get_n_accepted_tokens();
-    const int* llm_get_accepted_tokens();
-    uint32_t llm_get_n_emitted_tokens();
-    const int* llm_get_emitted_tokens();
+    int llm_sample_token() override;
+    void llm_accept_token(int token) override;
+    void llm_clear_accepted_tokens() override;
+    uint32_t llm_get_n_accepted_tokens() override;
+    const int* llm_get_accepted_tokens() override;
+    uint32_t llm_get_n_emitted_tokens() override;
+    const int* llm_get_emitted_tokens() override;
 
-    ggml_status get_last_status();
-    virtual void empty_buffer_cache();
+    ggml_status get_last_status() override;
+    void empty_buffer_cache() override;
 
     void set_prompt(
         cosyvoice_prompt_t         prompt,
         cosyvoice_inference_mode_t mode,
         const int*                 instruction,
         uint32_t                   instruction_length
-    );
+    ) override;
 
-    void get_default_generation_config(cosyvoice_generation_config_t* config);
-    void get_generation_config(cosyvoice_generation_config_t* config);
-    bool set_generation_config(const cosyvoice_generation_config_t* config);
-    const char* get_instruction_prefix();
-    void get_model_params(cosyvoice_model_params_t* params);
-    const char* get_architecture();
-    bool is_backend_uma();
+    void get_default_generation_config(cosyvoice_generation_config_t* config) override;
+    void get_generation_config(cosyvoice_generation_config_t* config) override;
+    bool set_generation_config(const cosyvoice_generation_config_t* config) override;
+    const char* get_instruction_prefix() override;
+    void get_model_params(cosyvoice_model_params_t* params) override;
+    const char* get_architecture() override;
+    bool is_backend_uma() override;
 
-    void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx);
-    void set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx);
+    void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx) override;
+    void set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx) override;
     bool using_builtin_sampler() const;
     bool reset_builtin_sampler_rng();
-    cosyvoice_builtin_sampler_rng_policy_t get_builtin_sampler_rng_policy();
-    bool set_builtin_sampler_rng_policy(cosyvoice_builtin_sampler_rng_policy_t policy);
-    bool set_sampler_seed(uint32_t seed);
-    uint32_t get_sampler_seed();
-    uint32_t get_chunk_tokens();
-    void set_chunk_tokens(uint32_t n_tokens);
+    cosyvoice_builtin_sampler_rng_policy_t get_builtin_sampler_rng_policy() override;
+    bool set_builtin_sampler_rng_policy(cosyvoice_builtin_sampler_rng_policy_t policy) override;
+    bool set_sampler_seed(uint32_t seed) override;
+    uint32_t get_sampler_seed() override;
+    uint32_t get_chunk_tokens() override;
+    void set_chunk_tokens(uint32_t n_tokens) override;
 
-    void set_noise_callback(cosyvoice_noise_callback_t callback, void* callback_ctx);
-    void get_noise_callback(cosyvoice_noise_callback_t* callback, void** callback_ctx);
+    void set_noise_callback(cosyvoice_noise_callback_t callback, void* callback_ctx) override;
+    void get_noise_callback(cosyvoice_noise_callback_t* callback, void** callback_ctx) override;
 
-    void set_sched_eval_callback(cosyvoice_sched_eval_callback_t callback, void* callback_ctx);
+    void set_sched_eval_callback(cosyvoice_sched_eval_callback_t callback, void* callback_ctx) override;
 
     // Pipeline Stage Notifications
-    void set_stage_callback(cosyvoice_stage_callback_t callback, void* user_data);
-    bool invoke_stage_callback(cosyvoice_stage_t stage, int32_t value);
+    void set_stage_callback(cosyvoice_stage_callback_t callback, void* user_data) override;
+    bool invoke_stage_callback(cosyvoice_stage_t stage, int32_t value) override;
 
     cosyvoice_model_shared* shared;
     cosyvoice_worker_context* workers;
@@ -245,40 +245,40 @@ struct cosyvoice_model_3 : cosyvoice_model
     cosyvoice_model_3(ggml_backend_t backend, const cosyvoice_model_params_t& params);
     ~cosyvoice_model_3();
 
-    void load(gguf_loader& loader);
+    void load(gguf_loader& loader) override;
 
-    bool set_worker_no(uint32_t worker_no);
+    bool set_worker_no(uint32_t worker_no) override;
 
-    bool llm_decode(ggml_type type, const void* data);
-    void llm_prepare_probs(bool allow_stop_tokens);
-    bool llm_prefill(ggml_type type, const void* data, uint32_t seq_len);
-    bool llm_prefill_logits(ggml_type type, const void* data, uint32_t seq_len);
+    bool llm_decode(ggml_type type, const void* data) override;
+    void llm_prepare_probs(bool allow_stop_tokens) override;
+    bool llm_prefill(ggml_type type, const void* data, uint32_t seq_len) override;
+    bool llm_prefill_logits(ggml_type type, const void* data, uint32_t seq_len) override;
 
     // Sequence Replay
-    bool llm_full_forward(ggml_type type, const void* data, uint32_t n_tokens, float* logits, uint64_t logits_capacity, uint32_t* n_vocab);
+    bool llm_full_forward(ggml_type type, const void* data, uint32_t n_tokens, float* logits, uint64_t logits_capacity, uint32_t* n_vocab) override;
 
-    bool llm_is_stop_token(int token_id);
+    bool llm_is_stop_token(int token_id) override;
 
-    uint32_t get_sample_rate();
-    int get_diffusion_steps();
+    uint32_t get_sample_rate() override;
+    int get_diffusion_steps() override;
 
-    const ggml_tensor* get_word_token_embed_weight();
-    const ggml_tensor* get_speech_token_embed_weight();
+    const ggml_tensor* get_word_token_embed_weight() override;
+    const ggml_tensor* get_speech_token_embed_weight() override;
 
-    uint32_t get_hift_rand_ini_len();
-    void set_hift_rand_ini(const float* data);
+    uint32_t get_hift_rand_ini_len() override;
+    void set_hift_rand_ini(const float* data) override;
 
-    bool llm_job(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt);
-    bool llm_job_ext(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt, uint32_t max_new_tokens, bool* final);
+    bool llm_job(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt) override;
+    bool llm_job_ext(const int* text, uint32_t text_len, cosyvoice_prompt_t prompt, uint32_t max_new_tokens, bool* final) override;
     void llm_accept_token(int token) override;
-    bool token2wav(const int* token_ids, uint32_t n_tokens, float speed, cosyvoice_prompt_t prompt, cosyvoice_generated_speech_ptr result);
-    bool token2wav_ext(const int* token_ids, uint32_t n_tokens, float speed, cosyvoice_prompt_t prompt, bool streaming, bool finalize, cosyvoice_generated_speech_ptr result);
+    bool token2wav(const int* token_ids, uint32_t n_tokens, float speed, cosyvoice_prompt_t prompt, cosyvoice_generated_speech_ptr result) override;
+    bool token2wav_ext(const int* token_ids, uint32_t n_tokens, float speed, cosyvoice_prompt_t prompt, bool streaming, bool finalize, cosyvoice_generated_speech_ptr result) override;
 
     bool reserve_token2wav_sched(uint32_t frames);
     void empty_buffer_cache() override;
 
-    void get_memory_usage(cosyvoice_memory_usage_t* usage);
-    void get_total_memory_usage(cosyvoice_memory_usage_t* usage);
+    void get_memory_usage(cosyvoice_memory_usage_t* usage) override;
+    void get_total_memory_usage(cosyvoice_memory_usage_t* usage) override;
     void reset_shared_buffer(ggml_backend_buffer* new_buffer);
 
     cosyvoice_model_3_shared* cv3_shared;

@@ -1186,9 +1186,9 @@ void cosyvoice_model_3::load(gguf_loader& loader)
 
         auto& n_fixed_slots = shared->params.dit_kv_fixed_slots;
         auto& n_offloadable_slots = shared->params.dit_kv_offloadable_slots;
-        if (n_fixed_slots > diffusion_steps)
+        if (n_fixed_slots > static_cast<uint32_t>(diffusion_steps))
             n_fixed_slots = diffusion_steps;
-        if (n_offloadable_slots + n_fixed_slots > diffusion_steps)
+        if (n_offloadable_slots + n_fixed_slots > static_cast<uint32_t>(diffusion_steps))
             n_offloadable_slots = diffusion_steps - n_fixed_slots;
 
         // Physical slot counts backing the logical slots. 0 disables sharing (one
@@ -1326,7 +1326,6 @@ void cosyvoice_model_3::load(gguf_loader& loader)
             throw std::runtime_error("Failed to map the model weights from host memory.\n");
     }
 
-    const int mel_dim = flow.decoder.estimator.mel_dim;
     auto query_alloc_size = [&](ggml_type type, const std::array<int64_t, GGML_MAX_DIMS>& ne)
     {
         ggml_init_params probe_params =
@@ -1525,7 +1524,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         });
 
     shared->full_position_ids.reset(new int[shared->params.n_max_seq]);
-    for (int i = 0; i != shared->params.n_max_seq; ++i)
+    for (int i = 0; i != static_cast<int>(shared->params.n_max_seq); ++i)
         shared->full_position_ids.get()[i] = i;
 
     for (uint32_t i = 0; i != shared->params.n_workers; ++i)

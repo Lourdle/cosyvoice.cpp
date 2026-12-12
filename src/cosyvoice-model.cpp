@@ -12,6 +12,7 @@ static float* cosyvoice_default_noise_callback(
     cosyvoice_model_shared* shared
 )
 {
+    (void)noise;
     switch (stage)
     {
     case COSYVOICE_NOISE_CALLBACK_STAGE_BEFORE_FLOW:
@@ -42,12 +43,13 @@ static float* cosyvoice_default_noise_callback(
 }
 
 cosyvoice_model_shared::cosyvoice_model_shared(const cosyvoice_model_params_t& params)
-    : params(params), ctx(nullptr), backend_uma(false), rand_noise_len(0), n_buffers(0), noise_callback(nullptr), noise_callback_ctx(nullptr) {}
+    : ctx(nullptr), params(params), backend_uma(false), rand_noise_len(0), n_buffers(0), noise_callback(nullptr), noise_callback_ctx(nullptr) {}
 
 cosyvoice_worker_context::cosyvoice_worker_context(ggml_backend_t backend)
     : backend(backend), cpu_backend(backend),
+    gf(nullptr),
     ctx0(ggml_init(ggml_init_params{ .mem_size = ggml_graph_overhead() * kCosyVoiceGraphSize, .no_alloc = true })),
-    gf(nullptr), llm_input(nullptr), llm_probs(nullptr), position_ids(nullptr), causal_mask(nullptr), llm_kv_cache(), dit_kv_cache(),
+    llm_input(nullptr), llm_probs(nullptr), position_ids(nullptr), causal_mask(nullptr), llm_kv_cache(), dit_kv_cache(),
     status(GGML_STATUS_SUCCESS), prompt_crc32(0), sampler_seed(0), sampler(nullptr), sampler_ctx(nullptr), builtin_sampler_rng_policy(COSYVOICE_BUILTIN_SAMPLER_RNG_POLICY_RESET_PER_SESSION), nucleus_probs_capacity(0), nucleus_probs_len(0), raw_probs_masked(false) {}
 
 cosyvoice_model::cosyvoice_model(ggml_backend_t backend, const cosyvoice_model_params_t& params)

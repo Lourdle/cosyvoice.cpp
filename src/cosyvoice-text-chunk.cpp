@@ -1,4 +1,4 @@
-#include "cosyvoice-text-chunk.h"
+﻿#include "cosyvoice-text-chunk.h"
 
 #include <array>
 #include <cstring>

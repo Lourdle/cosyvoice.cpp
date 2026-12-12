@@ -669,7 +669,7 @@ int cosyvoice_llm_sampler(
                     ++repeat_count;
             if (repeat_count < sampling_params->win_size * sampling_params->tau_r) return sampled_token;
 
-            for (i = 0; i != size; ++i)
+            for (i = 0; i != static_cast<int>(size); ++i)
             {
                 fallback_random -= probs[i];
                 if (fallback_random <= 0.0f)

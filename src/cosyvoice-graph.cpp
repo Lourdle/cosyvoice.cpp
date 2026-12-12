@@ -113,8 +113,8 @@ static ggml_tensor* concat_tensors(ggml_context* ctx, ggml_tensor** tensors, siz
     GGML_ASSERT(dim >= 0 && dim < GGML_MAX_DIMS);
 
     if (chunks == 2)
-        if (tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32
-            || tensors[0]->type == GGML_TYPE_I32 && tensors[1]->type == GGML_TYPE_I32 && capabilities.concat_i32)
+        if ((tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32)
+            || (tensors[0]->type == GGML_TYPE_I32 && tensors[1]->type == GGML_TYPE_I32 && capabilities.concat_i32))
             return ggml_concat(ctx, tensors[0], tensors[1], dim);
         else if (tensors[0]->type == GGML_TYPE_I32 && tensors[1]->type == GGML_TYPE_I32)
         {
@@ -672,7 +672,7 @@ ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* m
         *attn_mask = mask;
     }
 
-    for (int i = 0; i < transformer_blocks.size() - 1; ++i)
+    for (int i = 0; i < static_cast<int>(transformer_blocks.size()) - 1; ++i)
         x = transformer_blocks[i].build_cgraph(ctx, x, t, position_ids, 0, kv_cache, gf, mask, i);
     // Apply `cut_len` only on the final block.
     x = transformer_blocks.back().build_cgraph(ctx, x, t, position_ids, cut_len, kv_cache, gf, mask, static_cast<int>(transformer_blocks.size()) - 1);
@@ -700,9 +700,9 @@ CausalConditionalCFM::DiTContext CausalConditionalCFM::prepare_context(ggml_cont
     return ditctx;
 }
 
-std::array<float, 2> CausalConditionalCFM::get_t_and_dt(ggml_context* ctx, int step) const
+std::array<float, 2> CausalConditionalCFM::get_t_and_dt(int step) const
 {
-    GGML_ASSERT(step > 0 && step < t_span.size());
+    GGML_ASSERT(step > 0 && step < static_cast<int>(t_span.size()));
 
     auto t = t_span[0];
 
@@ -717,7 +717,7 @@ std::array<float, 2> CausalConditionalCFM::get_t_and_dt(ggml_context* ctx, int s
 ggml_tensor* CausalConditionalCFM::build_cgraph_one_step(ggml_context* ctx, const DiTContext& ditctx, int step, ggml_backend_op_capabilities capabilities, int64_t cut_len, ggml_tensor*& t_tensor, ggml_tensor*& position_ids, ggml_cgraph* gf, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask) const
 {
     auto x = ditctx.x;
-    auto [t, dt] = get_t_and_dt(ctx, step);
+    auto [t, dt] = get_t_and_dt(step);
 
     auto t_in = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 2);
     t_in = capabilities.fill ? ggml_fill_inplace(ctx, t_in, t) : ggml_scale_bias_inplace(ctx, t_in, 0.f, t);

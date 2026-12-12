@@ -1,11 +1,11 @@
-#pragma once
+﻿#pragma once
 #include "cosyvoice-internal.h"
 
 #include <string_view>
 #include <string>
 #include <vector>
 
-class gguf_metadata_loader;
+struct gguf_metadata_loader;
 
 class cosyvoice_vocab : virtual public cosyvoice_object_ref_counter
 {
@@ -26,5 +26,7 @@ private:
 
 struct cosyvoice_tokenizer : virtual cosyvoice_tokenizer_context, cosyvoice_vocab
 {
-    uint32_t tokenize(const char* text, uint32_t text_len, cosyvoice_tokenization_result_t result, bool parse_special);
+    virtual ~cosyvoice_tokenizer() = default;
+
+    uint32_t tokenize(const char* text, uint32_t text_len, cosyvoice_tokenization_result_t result, bool parse_special) override;
 };

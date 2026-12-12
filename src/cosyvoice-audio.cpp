@@ -1,4 +1,4 @@
-#include "cosyvoice-internal.h"
+﻿#include "cosyvoice-internal.h"
 #include "cosyvoice-audio.h"
 #include "common.h"
 
@@ -227,7 +227,6 @@ bool cosyvoice_audio_save_to_file(const char* filename, const float* data, uint3
                 ma_encoding_format encoding_format = ma_encoding_format_wav;
                 if (const char* ext = strrchr(filename, '.'); ext && strcasecmp(ext, ".wav") != 0)
                 {
-                encoding_fallback:
                     ggml_log_callback callback;
                     void* user_data;
                     ggml_log_get(&callback, &user_data);

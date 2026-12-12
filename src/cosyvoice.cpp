@@ -135,7 +135,7 @@ static void debug_output(const char* text)
     OutputDebugStringA(text);
 }
 #else
-static inline void debug_output(const char* text) {}
+static inline void debug_output(const char*) {}
 #endif
 
 struct cosyvoice_internal_context : cosyvoice_context
@@ -310,6 +310,7 @@ bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t par
 
 void cosyvoice_log_callback_default(ggml_log_level level, const char* text, void* user_data)
 {
+    (void)user_data;
 #ifdef _DEBUG
     constexpr bool verbose = true;
 #else

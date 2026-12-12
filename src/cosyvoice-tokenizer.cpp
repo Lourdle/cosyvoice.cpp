@@ -340,14 +340,13 @@ void cosyvoice_vocab::load(gguf_metadata_loader& loader) {
 
     const auto token_idx = loader.parser.find_key("tokenizer.vocab.tokens");
 
-    const int* toktypes = nullptr;
     const auto toktype_idx = loader.parser.find_key("tokenizer.vocab.token_types");
-    toktypes = (const int*)loader.parser.arr_data(toktype_idx);
+    const auto toktypes = reinterpret_cast<const int*>(loader.parser.arr_data(toktype_idx));
 
     const auto merges_keyidx = loader.parser.find_key("tokenizer.model.merges");
 
-    const auto n_tokens = loader.parser.arr_n(token_idx);
-    const auto n_merges = loader.parser.arr_n(merges_keyidx);
+    const auto n_tokens = static_cast<int>(loader.parser.arr_n(token_idx));
+    const auto n_merges = static_cast<int>(loader.parser.arr_n(merges_keyidx));
 
     size_t pool_size = 0;
     for (int i = 0; i != n_tokens; i++) {

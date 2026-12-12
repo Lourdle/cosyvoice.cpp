@@ -162,9 +162,10 @@ struct use_count_guard
 
 struct cosyvoice_tokenization_result_impl : cosyvoice_tokenization_result {
     cosyvoice_tokenization_result_impl() {}
+    virtual ~cosyvoice_tokenization_result_impl() = default;
 
-    int* get_tokens() { return tokens.data(); }
-    uint32_t get_n_tokens() { return static_cast<uint32_t>(tokens.size()); }
+    int* get_tokens() override { return tokens.data(); }
+    uint32_t get_n_tokens() override { return static_cast<uint32_t>(tokens.size()); }
 
     vector<int> tokens;
 };

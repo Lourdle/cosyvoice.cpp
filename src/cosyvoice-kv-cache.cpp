@@ -209,7 +209,6 @@ bool cosyvoice_kv_cache::load_cache(ggml_backend_t backend, ggml_backend_sched* 
     const auto batch_size = kv_cache_layers[0].k->ne[2];
     const size_t k_nbytes = kv_cache_layers[0].k->nb[1] * cur_len;
     const size_t v_nbytes = fattn ? kv_cache_layers[0].v->nb[1] * cur_len : ggml_row_size(kv_cache_layers[0].v->type, cur_len) * kv_cache_layers[0].v->ne[1];
-    const size_t kv_nbytes = (k_nbytes + v_nbytes) * batch_size;
 
     if (cur_len == 0) return true;
 

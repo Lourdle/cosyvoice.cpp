@@ -1,11 +1,9 @@
-#pragma once
+﻿#pragma once
 
 #include "cosyvoice-memory.h"
 
 #include <functional>
-#include <string>
 #include <string_view>
-#include <vector>
 
 namespace cosyvoice_internal {
 
