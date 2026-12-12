@@ -13,6 +13,7 @@
 #include <charconv>
 #include <chrono>
 #include <cctype>
+#include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -61,8 +62,29 @@ int str_casecmp(const char* lhs, const char* rhs)
 
 bool parse_float_arg(std::string_view value, float* result)
 {
-    const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), *result);
-    return ec == std::errc{} && ptr == value.data() + value.size();
+    // std::from_chars only handles floating point from C++23 on, and libc++
+    // ships that overload exclusively on macOS 26+, while the release artifacts
+    // target macOS 14.0. strtof keeps the same contract here: the whole
+    // argument must be consumed, no leading '+' or whitespace (strtof accepts
+    // both, from_chars does not), and out-of-range values are rejected. The
+    // tools never call setlocale(), so LC_NUMERIC stays "C" and '.' is the
+    // decimal point.
+    if (value.empty() || value.front() == '+' || std::isspace(static_cast<unsigned char>(value.front())))
+        return false;
+    // strtof additionally accepts hex floats ("0x1p3"), which from_chars
+    // rejected; no legitimate argument needs those.
+    if (value.find_first_of("xX") != std::string_view::npos)
+        return false;
+
+    const std::string text(value);
+    char* end = nullptr;
+    errno = 0;
+    const float parsed = std::strtof(text.c_str(), &end);
+    if (errno == ERANGE || end != text.c_str() + text.size())
+        return false;
+
+    *result = parsed;
+    return true;
 }
 
 bool parse_uint32_arg(std::string_view value, uint32_t* result)
