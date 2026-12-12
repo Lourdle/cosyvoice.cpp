@@ -315,9 +315,19 @@ if(NOT COSYVOICE_NO_ICU)
     add_library(ICU::i18n SHARED IMPORTED)
 
     if(WIN32)
-      file(GLOB ICU_UC_DLL   "${ICU_PREBUILT_DIR}/bin64/icuuc*.dll" "${ICU_PREBUILT_DIR}/lib64/icuuc*.dll")
-      file(GLOB ICU_I18N_DLL "${ICU_PREBUILT_DIR}/bin64/icuin*.dll" "${ICU_PREBUILT_DIR}/lib64/icuin*.dll")
-      file(GLOB ICU_DT_DLL   "${ICU_PREBUILT_DIR}/bin64/icudt*.dll" "${ICU_PREBUILT_DIR}/lib64/icudt*.dll")
+      # ICU's Windows archives use per-arch output dirs:
+      # Win64 -> bin64/lib64, WinARM64 -> binARM64/libARM64.
+      if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+        set(_ICU_BIN_DIR "binARM64")
+        set(_ICU_LIB_DIR "libARM64")
+      else()
+        set(_ICU_BIN_DIR "bin64")
+        set(_ICU_LIB_DIR "lib64")
+      endif()
+
+      file(GLOB ICU_UC_DLL   "${ICU_PREBUILT_DIR}/${_ICU_BIN_DIR}/icuuc*.dll" "${ICU_PREBUILT_DIR}/${_ICU_LIB_DIR}/icuuc*.dll")
+      file(GLOB ICU_I18N_DLL "${ICU_PREBUILT_DIR}/${_ICU_BIN_DIR}/icuin*.dll" "${ICU_PREBUILT_DIR}/${_ICU_LIB_DIR}/icuin*.dll")
+      file(GLOB ICU_DT_DLL   "${ICU_PREBUILT_DIR}/${_ICU_BIN_DIR}/icudt*.dll" "${ICU_PREBUILT_DIR}/${_ICU_LIB_DIR}/icudt*.dll")
 
       list(LENGTH ICU_UC_DLL _icu_uc_len)
       list(LENGTH ICU_I18N_DLL _icu_i18n_len)
@@ -325,7 +335,7 @@ if(NOT COSYVOICE_NO_ICU)
 
       if(_icu_uc_len EQUAL 0 OR _icu_i18n_len EQUAL 0 OR _icu_dt_len EQUAL 0)
         message(FATAL_ERROR
-          "ICU root found at ${ICU_PREBUILT_DIR}, but required DLLs were not found in bin64/lib64"
+          "ICU root found at ${ICU_PREBUILT_DIR}, but required DLLs were not found in ${_ICU_BIN_DIR}/${_ICU_LIB_DIR}"
         )
       endif()
 
@@ -337,16 +347,16 @@ if(NOT COSYVOICE_NO_ICU)
 
       set_target_properties(ICU::data PROPERTIES
         IMPORTED_LOCATION "${ICU_DT_DLL_PATH}"
-        IMPORTED_IMPLIB "${ICU_PREBUILT_DIR}/lib64/icudt.lib"
+        IMPORTED_IMPLIB "${ICU_PREBUILT_DIR}/${_ICU_LIB_DIR}/icudt.lib"
       )
       set_target_properties(ICU::uc PROPERTIES
         IMPORTED_LOCATION "${ICU_UC_DLL_PATH}"
-        IMPORTED_IMPLIB "${ICU_PREBUILT_DIR}/lib64/icuuc.lib"
+        IMPORTED_IMPLIB "${ICU_PREBUILT_DIR}/${_ICU_LIB_DIR}/icuuc.lib"
         INTERFACE_INCLUDE_DIRECTORIES "${ICU_PREBUILT_DIR}/include"
       )
       set_target_properties(ICU::i18n PROPERTIES
         IMPORTED_LOCATION "${ICU_I18N_DLL_PATH}"
-        IMPORTED_IMPLIB "${ICU_PREBUILT_DIR}/lib64/icuin.lib"
+        IMPORTED_IMPLIB "${ICU_PREBUILT_DIR}/${_ICU_LIB_DIR}/icuin.lib"
         INTERFACE_INCLUDE_DIRECTORIES "${ICU_PREBUILT_DIR}/include"
       )
     else()
