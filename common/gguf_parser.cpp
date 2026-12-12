@@ -2,6 +2,7 @@
 
 #include "gguf_parser.h"
 
+#include <cctype>
 #include <cstring>
 #include <vector>
 #include <cstdio>
@@ -162,10 +163,10 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
     p += 4;
     if (std::memcmp(magic, GGUF_MAGIC, 4) != 0)
     {
-        char c0 = isprint(magic[0]) ? magic[0] : '?';
-        char c1 = isprint(magic[1]) ? magic[1] : '?';
-        char c2 = isprint(magic[2]) ? magic[2] : '?';
-        char c3 = isprint(magic[3]) ? magic[3] : '?';
+        char c0 = std::isprint(static_cast<unsigned char>(magic[0])) ? magic[0] : '?';
+        char c1 = std::isprint(static_cast<unsigned char>(magic[1])) ? magic[1] : '?';
+        char c2 = std::isprint(static_cast<unsigned char>(magic[2])) ? magic[2] : '?';
+        char c3 = std::isprint(static_cast<unsigned char>(magic[3])) ? magic[3] : '?';
         LOG_ERROR("invalid magic '{}{}{}{}', expected 'GGUF'", c0, c1, c2, c3);
         return false;
     }
@@ -208,24 +209,24 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
     // --- KV pairs ---
     for (int64_t i = 0; i < n_kv; ++i)
     {
-        auto& kv = this->kv.emplace_back();
+        auto& entry = kv.emplace_back();
 
         // Key
-        if (!read_gguf_string(p, end, kv.key)) return false;
+        if (!read_gguf_string(p, end, entry.key)) return false;
 
         // Value type
         gguf_type type;
         if (!read_le(p, end, type)) return false;
-        kv.type = type;
+        entry.type = type;
 
         if (type == GGUF_TYPE_ARRAY)
         {
-            kv.is_array = true;
-            auto& elem_type = kv.type;
+            entry.is_array = true;
+            auto& elem_type = entry.type;
             if (!read_le(p, end, elem_type)) return false;
             uint64_t arr_len;
             if (!read_le(p, end, arr_len)) return false;
-            kv.arr_len = arr_len;
+            entry.arr_len = arr_len;
 
             if (elem_type == GGUF_TYPE_STRING)
             {
@@ -235,9 +236,9 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
                     LOG_ERROR("string array length {} exceeds buffer", arr_len);
                     return false;
                 }
-                kv.arr_strings.resize(static_cast<size_t>(arr_len));
+                entry.arr_strings.resize(static_cast<size_t>(arr_len));
                 for (uint64_t j = 0; j < arr_len; ++j)
-                    if (!read_gguf_string(p, end, kv.arr_strings[static_cast<size_t>(j)])) return false;
+                    if (!read_gguf_string(p, end, entry.arr_strings[static_cast<size_t>(j)])) return false;
             }
             else
             {
@@ -257,10 +258,10 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
 
                 // Zero-copy view; copy only when the buffer view would be misaligned.
                 if (total > 0 && reinterpret_cast<uintptr_t>(p) % elem_sz != 0)
-                    kv.arr_owned.assign(reinterpret_cast<const int8_t*>(p),
+                    entry.arr_owned.assign(reinterpret_cast<const int8_t*>(p),
                         reinterpret_cast<const int8_t*>(p) + total);
                 else
-                    kv.arr_view = reinterpret_cast<const int8_t*>(p);
+                    entry.arr_view = reinterpret_cast<const int8_t*>(p);
                 p += total;
             }
         }
@@ -270,12 +271,12 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
             if (elem_sz > 0)
             {
                 if (static_cast<size_t>(end - p) < elem_sz) return false;
-                kv.data.resize(elem_sz);
-                std::memcpy(kv.data.data(), p, elem_sz);
+                entry.data.resize(elem_sz);
+                std::memcpy(entry.data.data(), p, elem_sz);
                 p += elem_sz;
                 // String scalar
             }
-            else if (!read_gguf_string(p, end, kv.str_value)) return false;
+            else if (!read_gguf_string(p, end, entry.str_value)) return false;
         }
     }
 
@@ -375,7 +376,7 @@ bool gguf_parser::parse(const uint8_t* _buffer, size_t _size, ggml_context** out
         for (int64_t i = 0; i < static_cast<int64_t>(kv.size()); ++i)
             if (kv[i].key == "general.alignment")
             {
-                if (!kv[i].data.empty() && kv[i].data.size() >= sizeof(uint32_t))
+                if (kv[i].data.size() >= sizeof(uint32_t))
                     std::memcpy(&align_val, kv[i].data.data(), sizeof(uint32_t));
                 break;
             }

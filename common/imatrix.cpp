@@ -1,4 +1,4 @@
-// Importance-matrix GGUF serialization implementation.
+﻿// Importance-matrix GGUF serialization implementation.
 //
 // Both layouts (`native` and `llama`) are read with `gguf_parser` and written
 // with the regular gguf GGUF writer. The llama.cpp layout appends the
@@ -24,12 +24,6 @@ namespace
 
 constexpr std::string_view kSum2Suffix = ".in_sum2";
 constexpr std::string_view kCountsSuffix = ".counts";
-
-bool ends_with(std::string_view value, std::string_view suffix)
-{
-    return value.size() > suffix.size()
-        && value.substr(value.size() - suffix.size()) == suffix;
-}
 
 } // namespace
 
@@ -115,12 +109,12 @@ bool load_imatrix(const char* path, imatrix_data& out, imatrix_info* info, std::
 
             std::string_view base;
             bool is_sum2 = false;
-            if (ends_with(name, kSum2Suffix))
+            if (name.size() > kSum2Suffix.size() && name.ends_with(kSum2Suffix))
             {
                 base = name.substr(0, name.size() - kSum2Suffix.size());
                 is_sum2 = true;
             }
-            else if (ends_with(name, kCountsSuffix))
+            else if (name.size() > kCountsSuffix.size() && name.ends_with(kCountsSuffix))
                 base = name.substr(0, name.size() - kCountsSuffix.size());
             else
             {

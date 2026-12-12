@@ -1,4 +1,4 @@
-#include "common.h"
+﻿#include "common.h"
 
 #ifdef _WIN32
     #define NOMINMAX
@@ -28,8 +28,9 @@ std::wstring utf8_to_wstr(const char* utf8)
 
 file_mmap::file_mmap() noexcept : data_(nullptr), size_(0), hFile(INVALID_HANDLE_VALUE), hFileMapping(nullptr) {}
 
-file_mmap::file_mmap(const char* pFileName) : hFileMapping(INVALID_HANDLE_VALUE), data_(nullptr),
-hFile(CreateFileW(utf8_to_wstr(pFileName).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
+file_mmap::file_mmap(const char* pFileName) : data_(nullptr),
+hFile(CreateFileW(utf8_to_wstr(pFileName).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)),
+hFileMapping(nullptr)
 {
     if (hFile != INVALID_HANDLE_VALUE)
     {
@@ -71,7 +72,7 @@ file_mmap::operator bool() const
 
 file_mmap::file_mmap() noexcept : data_(MAP_FAILED), size_(0), fd(-1) {}
 
-file_mmap::file_mmap(const char* path) : fd(open(path, O_RDONLY)), data_(MAP_FAILED)
+file_mmap::file_mmap(const char* path) : data_(MAP_FAILED), fd(open(path, O_RDONLY))
 {
     if (fd >= 0)
     {
