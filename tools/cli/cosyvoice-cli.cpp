@@ -1,4 +1,4 @@
-#ifdef _MSC_VER
+﻿#ifdef _MSC_VER
     #define _CRT_SECURE_NO_WARNINGS
 #endif
 
@@ -304,21 +304,6 @@ static bool parse_seed_policy_arg(const std::string& value, cli_options::seed_po
         return true;
     }
     return false;
-}
-
-static const char* seed_policy_to_string(cli_options::seed_policy_mode policy)
-{
-    switch (policy)
-    {
-    case cli_options::seed_policy_mode::auto_mode:
-        return "auto";
-    case cli_options::seed_policy_mode::fixed:
-        return "fixed";
-    case cli_options::seed_policy_mode::random:
-        return "random";
-    default:
-        return "unknown";
-    }
 }
 
 static cli_options::seed_policy_mode resolve_seed_policy_mode(const cli_options& options)
@@ -649,7 +634,7 @@ static void print_kv_line_u32(const char* key, uint32_t value)
     printf("  %s%-24s%s : %u\n", ANSI_DIM, key, ANSI_RESET, value);
 }
 
-static void print_kv_line_size(const char* key, size_t value)
+[[maybe_unused]] static void print_kv_line_size(const char* key, size_t value)
 {
     printf("  %s%-24s%s : %zu\n", ANSI_DIM, key, ANSI_RESET, value);
 }
@@ -659,7 +644,7 @@ static void print_kv_line_int_with_source(const char* key, int value, bool overr
     printf("  %s%-24s%s : %d (%s)\n", ANSI_DIM, key, ANSI_RESET, value, overridden ? "cli override" : "model default");
 }
 
-static void print_kv_line_float3(const char* key, float value)
+[[maybe_unused]] static void print_kv_line_float3(const char* key, float value)
 {
     printf("  %s%-24s%s : %.3f\n", ANSI_DIM, key, ANSI_RESET, value);
 }
@@ -862,7 +847,7 @@ static const char* enabled_to_string(bool enabled)
     return enabled ? "enabled" : "disabled";
 }
 
-static const char* get_prompt_source(const cli_options& options)
+[[maybe_unused]] static const char* get_prompt_source(const cli_options& options)
 {
 #ifndef COSYVOICE_NO_FRONTEND
     return options.prompt_speech.empty() ? "frontend" : "prompt-speech";
@@ -872,6 +857,7 @@ static const char* get_prompt_source(const cli_options& options)
 #endif
 }
 
+#ifndef COSYVOICE_NO_FRONTEND
 static void print_preload_run_info(const cli_options& options, cli_log_level log_level)
 {
     if (log_level == cli_log_level::quiet)
@@ -903,6 +889,7 @@ static void print_preload_run_info(const cli_options& options, cli_log_level log
             print_kv_line_size("instruction_length", options.instruction.size());
     }
 }
+#endif
 
 static void print_tts_runtime_info(
     const cli_options& options,
@@ -2160,7 +2147,11 @@ int tool_entry(int argc, char** argv)
 
     // Options ignored by --list-backends / --frontend-only should not also
     // report environment-variable precedence.
+#ifndef COSYVOICE_NO_FRONTEND
     const bool options_ignored = options.list_backends || options.frontend_only;
+#else
+    const bool options_ignored = options.list_backends;
+#endif
 
     if (options.has_memory_pool)
     {

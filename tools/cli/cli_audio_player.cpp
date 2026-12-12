@@ -1,4 +1,4 @@
-#include "cli_audio_player.h"
+﻿#include "cli_audio_player.h"
 
 #ifndef COSYVOICE_STATIC
     #define MINIAUDIO_IMPLEMENTATION
@@ -33,7 +33,7 @@ struct playback_context
 
     void call_procedure(float* output, uint32_t frame_count)
     {
-        if (!done && !procedure(output, frame_count)
+        if ((!done && !procedure(output, frame_count))
             || is_playback_interrupted())
         {
             {
@@ -51,7 +51,7 @@ struct playback_context
     }
 };
 
-static void streaming_callback(ma_device* device, void* output, const void* input, ma_uint32 frame_count)
+static void streaming_callback(ma_device* device, void* output, const void*, ma_uint32 frame_count)
 {
     reinterpret_cast<playback_context*>(device->pUserData)->call_procedure(reinterpret_cast<float*>(output), frame_count);
 }
