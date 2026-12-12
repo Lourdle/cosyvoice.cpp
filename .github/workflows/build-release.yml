@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   build:
-    name: Build All Configurations (${{ matrix.arch }})
+    name: Build All Configurations (${{ matrix.os_name }}-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -33,9 +33,15 @@ jobs:
           - os: windows-2025-vs2026
             os_name: windows
             arch: x64
+          - os: windows-11-arm
+            os_name: windows
+            arch: arm64
           - os: ubuntu-26.04
             os_name: linux
             arch: x86_64
+          - os: ubuntu-26.04-arm
+            os_name: linux
+            arch: arm64
           - os: macos-26
             os_name: macos
             arch: arm64
@@ -50,17 +56,30 @@ jobs:
         shell: bash
         run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
 
+      # Non-x86 targets get the SSE4.2+FMA3 tier only through SIMDe; without the
+      # headers CMake silently falls back to scalar-only kernels (and the build
+      # still succeeds), so every ARM64 job provisions SIMDe explicitly. Cloning
+      # the tip of the default branch keeps all ARM64 artifacts on one SIMDe
+      # revision and avoids the dated release tags.
+      - name: Install SIMDe (ARM64)
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          git clone --depth=1 https://github.com/simd-everywhere/simde.git "$RUNNER_TEMP/simde"
+          test -f "$RUNNER_TEMP/simde/simde/x86/sse4.2.h"
+          echo "SIMDE_INCLUDE_DIR=$RUNNER_TEMP/simde" >> "$GITHUB_ENV"
+
       - name: Install Dependencies (Ubuntu)
-        if: matrix.os == 'ubuntu-26.04'
+        if: matrix.os_name == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libicu-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
 
       - name: Install Dependencies (macOS)
-        if: matrix.os == 'macos-26'
+        if: matrix.os_name == 'macos'
         run: |
           brew update
-          brew install pkg-config icu4c simde ffmpeg
+          brew install pkg-config icu4c ffmpeg
           # icu4c is keg-only, so expose its pkgconfig/include dirs explicitly
           # (feeds -DICU_ROOT in the build step; also lets pkg-config find ICU)
           ICU_PREFIX=$(brew --prefix icu4c 2>/dev/null || brew --prefix icu4c@78)
@@ -68,15 +87,16 @@ jobs:
           echo "PKG_CONFIG_PATH=${ICU_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Setup MSVC Environment
-        if: matrix.os == 'windows-2025-vs2026'
+        if: matrix.os_name == 'windows'
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch }}
 
       - name: Build and Package (Windows)
-        if: matrix.os == 'windows-2025-vs2026'
+        if: matrix.os_name == 'windows'
         shell: pwsh
         run: |
-          $frontends = @("ON", "OFF")
-          $audios = @("NONE", "MINIAUDIO", "FFMPEG")
+          $audios = @("MINIAUDIO", "FFMPEG")
           $icus = @("ON", "OFF")
           
           $cores = $env:NUMBER_OF_PROCESSORS
@@ -85,97 +105,93 @@ jobs:
           $buildDir = "build"
           $sharedDeps = "$PWD\shared_deps"
 
-          foreach ($f in $frontends) {
-            foreach ($a in $audios) {
-              foreach ($i in $icus) {
-                $combo = "frontend-${f}-audio-${a}-icu-${i}"
-                Write-Host "========================================="
-                Write-Host "Building $combo (Cores: $cores)"
-                Write-Host "========================================="
-                
-                $distDir = "dist_$combo"
-                
-                $fStr = if ($f -eq "OFF") { "-no_frontend" } else { "" }
-                $aStr = if ($a -eq "NONE") { "-no_audio" } else { "-$($a.ToLower())" }
-                $iStr = if ($i -eq "OFF") { "-no_icu" } else { "" }
-                $artifactName = "cosyvoice-${{ env.SHORT_SHA }}-${{ matrix.os_name }}-${{ matrix.arch }}$fStr$aStr$iStr"
-                
-                $cmakeArgs = @(
-                  "-B", $buildDir,
-                  "-DCMAKE_BUILD_TYPE=Release",
-                  "-DICU_PREBUILT_DIR=$sharedDeps\icu",
-                  "-DORT_PREBUILT_DIR=$sharedDeps\onnxruntime",
-                  "-DCOSYVOICE_ORT_VERSION=${{ inputs.ort_version }}",
-                  "-DFFMPEG_PREBUILT_DIR=$sharedDeps\ffmpeg",
-                  "-G", "Ninja",
-                  "-DCMAKE_C_COMPILER=cl",
-                  "-DCMAKE_CXX_COMPILER=cl"
-                )
-                
-                # Match llama.cpp's Windows release layout: backends become loadable
-                # modules (ggml-cpu-<isa>.dll) instead of a link-time ggml-cpu.dll,
-                # so the artifact can reuse the GGML libraries a user drops in from
-                # a llama.cpp release. GGML_NATIVE=OFF is required by
-                # GGML_BACKEND_DL.
-                # GGML_CPU_ALL_VARIANTS is deliberately NOT set: it would compile
-                # ggml-cpu once per ISA (9 on MSVC x64), and every one of those
-                # modules is deleted from the artifact again.
-                $cmakeArgs += @("-DGGML_BACKEND_DL=ON", "-DGGML_NATIVE=OFF")
-                
-                if ($f -eq "OFF") { $cmakeArgs += "-DCOSYVOICE_NO_FRONTEND=ON" } else { $cmakeArgs += "-DCOSYVOICE_NO_FRONTEND=OFF" }
-                if ($i -eq "OFF") { $cmakeArgs += "-DCOSYVOICE_NO_ICU=ON" } else { $cmakeArgs += "-DCOSYVOICE_NO_ICU=OFF" }
-                if ($a -eq "NONE") { 
-                  $cmakeArgs += "-DCOSYVOICE_NO_AUDIO=ON" 
-                } else { 
-                  $cmakeArgs += "-DCOSYVOICE_NO_AUDIO=OFF"
-                  $cmakeArgs += "-DCOSYVOICE_AUDIO_BACKEND=$a" 
-                }
-                
-                & cmake @cmakeArgs
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-                
-                & cmake --build $buildDir --config Release -j $cores
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-                
-                if (Test-Path $distDir) { Remove-Item -Recurse -Force $distDir }
-                New-Item -ItemType Directory -Path $distDir | Out-Null
-                
-                $binDir = if (Test-Path "$buildDir\bin\Release") { "$buildDir\bin\Release" } else { "$buildDir\bin" }
-                $libDir = if (Test-Path "$buildDir\lib\Release") { "$buildDir\lib\Release" } else { "$buildDir\lib" }
-                
-                Copy-Item "$binDir\*" "$distDir\" -Recurse -ErrorAction SilentlyContinue
-                Copy-Item "$libDir\*" "$distDir\" -Recurse -ErrorAction SilentlyContinue
-                
-                # Copy ONNX Runtime if frontend is ON
-                if ($f -eq "ON") {
-                  Copy-Item "$sharedDeps\onnxruntime\lib\onnxruntime*.dll" "$distDir\" -ErrorAction SilentlyContinue
-                } else {
-                  Remove-Item -Path "$binDir\onnxruntime*.dll" -ErrorAction SilentlyContinue
-                }
-                
-                # Exclude specific files completely
-                Remove-Item -Path "$distDir\*.a" -ErrorAction SilentlyContinue
-                Remove-Item -Path "$distDir\*.lib" -ErrorAction SilentlyContinue
-                Remove-Item -Path "$distDir\*.exp" -ErrorAction SilentlyContinue
-                Remove-Item -Path "$distDir\*.pdb" -ErrorAction SilentlyContinue
-                Remove-Item -Path "$distDir\*ggml*" -ErrorAction SilentlyContinue
-                Remove-Item -Path "$distDir\*icu*" -ErrorAction SilentlyContinue
-                Remove-Item -Path "$distDir\av*.dll" -ErrorAction SilentlyContinue
-                Remove-Item -Path "$distDir\sw*.dll" -ErrorAction SilentlyContinue
-                Remove-Item -Path "$distDir\pcre2-config*" -ErrorAction SilentlyContinue
-                
-                Compress-Archive -Path "$distDir\*" -DestinationPath "${artifactName}.zip" -Force
+          foreach ($a in $audios) {
+            foreach ($i in $icus) {
+              $combo = "audio-$($a.ToLower())-icu-$($i.ToLower())"
+              Write-Host "========================================="
+              Write-Host "Building $combo (Cores: $cores)"
+              Write-Host "========================================="
+              
+              $distDir = "dist_$combo"
+              
+              $aStr = "-$($a.ToLower())"
+              $iStr = if ($i -eq "OFF") { "-no_icu" } else { "" }
+              $artifactName = "cosyvoice-${{ env.SHORT_SHA }}-${{ matrix.os_name }}-${{ matrix.arch }}$aStr$iStr"
+              
+              # C++20 module scanning is broken on the VS 2026 image, so build
+              # cosyvoice-server through the precompiled-header path instead.
+              $cmakeArgs = @(
+                "-B", $buildDir,
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DICU_PREBUILT_DIR=$sharedDeps\icu",
+                "-DORT_PREBUILT_DIR=$sharedDeps\onnxruntime",
+                "-DCOSYVOICE_ORT_VERSION=${{ inputs.ort_version }}",
+                "-DFFMPEG_PREBUILT_DIR=$sharedDeps\ffmpeg",
+                "-G", "Ninja",
+                "-DCMAKE_C_COMPILER=cl",
+                "-DCMAKE_CXX_COMPILER=cl",
+                "-DCOSYVOICE_USE_PCH=ON"
+              )
+              
+              # Match llama.cpp's Windows release layout: backends become loadable
+              # modules (ggml-cpu-<isa>.dll) instead of a link-time ggml-cpu.dll,
+              # so the artifact can reuse the GGML libraries a user drops in from
+              # a llama.cpp release. GGML_NATIVE=OFF is required by
+              # GGML_BACKEND_DL.
+              # GGML_CPU_ALL_VARIANTS is deliberately NOT set: it would compile
+              # ggml-cpu once per ISA (9 on MSVC x64), and every one of those
+              # modules is deleted from the artifact again.
+              $cmakeArgs += @("-DGGML_BACKEND_DL=ON", "-DGGML_NATIVE=OFF")
+              
+              if ($env:SIMDE_INCLUDE_DIR) { $cmakeArgs += "-DSIMDE_INCLUDE_DIR=$env:SIMDE_INCLUDE_DIR" }
+              if ($i -eq "OFF") { $cmakeArgs += "-DCOSYVOICE_NO_ICU=ON" } else { $cmakeArgs += "-DCOSYVOICE_NO_ICU=OFF" }
+              $cmakeArgs += @("-DCOSYVOICE_NO_AUDIO=OFF", "-DCOSYVOICE_AUDIO_BACKEND=$a")
+              
+              & cmake @cmakeArgs
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              
+              # CMake auto-disables SIMD on non-x86 when SIMDe is missing and only
+              # prints a STATUS line. An ARM64 release must not silently ship
+              # scalar-only kernels, so fail here instead.
+              if ("${{ matrix.arch }}" -eq "arm64" -and -not (Select-String -Path "$buildDir\CMakeCache.txt" -Pattern '^COSYVOICE_NO_SIMD:BOOL=OFF$' -Quiet)) {
+                throw "SIMDe was not picked up: the build fell back to scalar-only SIMD"
               }
+              
+              & cmake --build $buildDir --config Release -j $cores
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              
+              if (Test-Path $distDir) { Remove-Item -Recurse -Force $distDir }
+              New-Item -ItemType Directory -Path $distDir | Out-Null
+              
+              $binDir = if (Test-Path "$buildDir\bin\Release") { "$buildDir\bin\Release" } else { "$buildDir\bin" }
+              $libDir = if (Test-Path "$buildDir\lib\Release") { "$buildDir\lib\Release" } else { "$buildDir\lib" }
+              
+              Copy-Item "$binDir\*" "$distDir\" -Recurse -ErrorAction SilentlyContinue
+              Copy-Item "$libDir\*" "$distDir\" -Recurse -ErrorAction SilentlyContinue
+              
+              Copy-Item "$sharedDeps\onnxruntime\lib\onnxruntime*.dll" "$distDir\" -ErrorAction SilentlyContinue
+              
+              # Exclude specific files completely
+              Remove-Item -Path "$distDir\*.a" -ErrorAction SilentlyContinue
+              Remove-Item -Path "$distDir\*.lib" -ErrorAction SilentlyContinue
+              Remove-Item -Path "$distDir\*.exp" -ErrorAction SilentlyContinue
+              Remove-Item -Path "$distDir\*.pdb" -ErrorAction SilentlyContinue
+              Remove-Item -Path "$distDir\*ggml*" -ErrorAction SilentlyContinue
+              Remove-Item -Path "$distDir\*icu*" -ErrorAction SilentlyContinue
+              Remove-Item -Path "$distDir\av*.dll" -ErrorAction SilentlyContinue
+              Remove-Item -Path "$distDir\sw*.dll" -ErrorAction SilentlyContinue
+              Remove-Item -Path "$distDir\pcre2-config*" -ErrorAction SilentlyContinue
+              
+              Compress-Archive -Path "$distDir\*" -DestinationPath "${artifactName}.zip" -Force
             }
           }
 
       - name: Build and Package (Unix)
-        if: matrix.os != 'windows-2025-vs2026'
+        if: matrix.os_name != 'windows'
         shell: bash
         run: |
           set -e
-          FRONTENDS=("ON" "OFF")
-          AUDIOS=("NONE" "MINIAUDIO" "FFMPEG")
+          AUDIOS=("MINIAUDIO" "FFMPEG")
           ICUS=("ON" "OFF")
           
           CORES=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
@@ -185,110 +201,112 @@ jobs:
 
           mkdir -p "${SHARED_DEPS}/onnxruntime"
           
-          for f in "${FRONTENDS[@]}"; do
-            for a in "${AUDIOS[@]}"; do
-              for i in "${ICUS[@]}"; do
-                COMBO="frontend-${f}-audio-${a}-icu-${i}"
-                echo "========================================="
-                echo "Building $COMBO (Cores: $CORES)"
-                echo "========================================="
-                
-                DIST_DIR="dist_${COMBO}"
-                
-                if [ "$f" == "OFF" ]; then fStr="-no_frontend"; else fStr=""; fi
-                if [ "$a" == "NONE" ]; then aStr="-no_audio"; else aStr="-$(echo $a | tr '[:upper:]' '[:lower:]')"; fi
-                if [ "$i" == "OFF" ]; then iStr="-no_icu"; else iStr=""; fi
-                ARTIFACT_NAME="cosyvoice-${SHORT_SHA}-${{ matrix.os_name }}-${{ matrix.arch }}${fStr}${aStr}${iStr}"
-                
-                CMAKE_ARGS=(
-                  "-B" "$BUILD_DIR"
-                  "-DCMAKE_BUILD_TYPE=Release"
-                  "-DCMAKE_C_COMPILER=clang"
-                  "-DCMAKE_CXX_COMPILER=${CXX:-clang++}"
-                  "-G" "Ninja"
-                  "-DORT_PREBUILT_DIR=${SHARED_DEPS}/onnxruntime"
-                  "-DCOSYVOICE_ORT_VERSION=${{ inputs.ort_version }}"
-                )
-                
-                if [ -n "$SDKROOT" ]; then CMAKE_ARGS+=("-DCMAKE_OSX_SYSROOT=${SDKROOT}"); fi
-                if [ -n "$ICU_ROOT_PATH" ]; then CMAKE_ARGS+=("-DICU_ROOT=$ICU_ROOT_PATH"); fi
-                
-                # Release artifacts are a FLAT directory (build/bin and build/lib are
-                # merged), so the runtime path has to resolve there:
-                #  - Linux: $ORIGIN is the only entry that resolves; $ORIGIN/../lib
-                #    does not exist. Single-quoted so the shell does not expand it.
-                #  - macOS: dyld has no current-directory fallback for @rpath, and a
-                #    literal CMAKE_BUILD_RPATH entry need not survive CMake, so hand
-                #    the flag to the linker directly.
-                #
-                # Only Linux follows llama.cpp's dlopen backend layout (backends as
-                # loadable libggml-cpu-<isa>.so modules); macOS keeps llama.cpp's
-                # classic versioned dylibs (libggml-cpu.0.dylib,
-                # libggml-metal.0.dylib). GGML_CPU_ALL_VARIANTS is deliberately NOT
-                # set: it would compile ggml-cpu once per ISA and every one of those
-                # modules is deleted from the artifact again.
-                if [ "${{ matrix.os_name }}" = "linux" ]; then
-                  CMAKE_ARGS+=("-DGGML_BACKEND_DL=ON" "-DGGML_NATIVE=OFF" '-DCMAKE_BUILD_RPATH=$ORIGIN')
-                else
-                  CMAKE_ARGS+=("-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,@loader_path"
-                               "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-rpath,@loader_path")
-                fi
-                
-                if [ "$f" == "OFF" ]; then CMAKE_ARGS+=("-DCOSYVOICE_NO_FRONTEND=ON"); else CMAKE_ARGS+=("-DCOSYVOICE_NO_FRONTEND=OFF"); fi
-                if [ "$i" == "OFF" ]; then CMAKE_ARGS+=("-DCOSYVOICE_NO_ICU=ON"); else CMAKE_ARGS+=("-DCOSYVOICE_NO_ICU=OFF"); fi
-                if [ "$a" == "NONE" ]; then 
-                  CMAKE_ARGS+=("-DCOSYVOICE_NO_AUDIO=ON")
-                else 
-                  CMAKE_ARGS+=("-DCOSYVOICE_NO_AUDIO=OFF" "-DCOSYVOICE_AUDIO_BACKEND=$a")
-                fi
-                
-                cmake "${CMAKE_ARGS[@]}"
-                cmake --build "$BUILD_DIR" --config Release -j "$CORES"
-                
-                rm -rf "$DIST_DIR"
-                mkdir -p "$DIST_DIR"
-                
-                if [ -d "$BUILD_DIR/bin/Release" ]; then BIN_DIR="$BUILD_DIR/bin/Release"; else BIN_DIR="$BUILD_DIR/bin"; fi
-                if [ -d "$BUILD_DIR/lib/Release" ]; then LIB_DIR="$BUILD_DIR/lib/Release"; else LIB_DIR="$BUILD_DIR/lib"; fi
-                
-                # -a preserves symlinks (e.g. ONNX Runtime's versioned dylib chain)
-                cp -a "$BIN_DIR"/* "$DIST_DIR"/ 2>/dev/null || true
-                cp -a "$LIB_DIR"/* "$DIST_DIR"/ 2>/dev/null || true
-                
-                # Manually ensure ONNX Runtime is copied if Frontend is ON
-                if [ "$f" == "ON" ]; then
-                  rm -f "$DIST_DIR"/libonnxruntime*
-                  cp -a "$SHARED_DEPS"/onnxruntime/lib/libonnxruntime*.so* "$DIST_DIR"/ 2>/dev/null || true
-                  cp -a "$SHARED_DEPS"/onnxruntime/lib/libonnxruntime*.dylib* "$DIST_DIR"/ 2>/dev/null || true
-                  # Drop ONNX Runtime debug-symbol bundles — large, not needed at runtime
-                  find "$DIST_DIR" -name "*.dylib.dSYM" -type d -exec rm -rf {} + 2>/dev/null || true
-                  # Upstream ORT macOS release ships the unversioned dylib as a duplicate real
-                  # file; replace it with a symlink to the versioned one (runtime only uses
-                  # libonnxruntime.1.dylib via its install name)
-                  if [ -f "$DIST_DIR/libonnxruntime.dylib" ] && [ -e "$DIST_DIR/libonnxruntime.1.dylib" ]; then
-                    rm -f "$DIST_DIR/libonnxruntime.dylib"
-                    ln -sfn libonnxruntime.1.dylib "$DIST_DIR/libonnxruntime.dylib"
-                  fi
-                fi
-                
-                # Clean up specific files
-                find "$DIST_DIR" -name "*.a" -delete 2>/dev/null || true
-                find "$DIST_DIR" -name "*.lib" -delete 2>/dev/null || true
-                find "$DIST_DIR" -name "*.exp" -delete 2>/dev/null || true
-                find "$DIST_DIR" -name "*.pdb" -delete 2>/dev/null || true
-                # GGML is never bundled on any platform — users drop the
-                # libggml* shared libraries from a matching llama.cpp release
-                # into the same directory as the executables.
-                find "$DIST_DIR" -name "*ggml*" -delete 2>/dev/null || true
-                find "$DIST_DIR" -name "*icu*" -delete 2>/dev/null || true
-                find "$DIST_DIR" -name "*avcodec*" -delete 2>/dev/null || true
-                find "$DIST_DIR" -name "*avformat*" -delete 2>/dev/null || true
-                find "$DIST_DIR" -name "*avutil*" -delete 2>/dev/null || true
-                find "$DIST_DIR" -name "*swresample*" -delete 2>/dev/null || true
+          for a in "${AUDIOS[@]}"; do
+            for i in "${ICUS[@]}"; do
+              aLower=$(echo "$a" | tr '[:upper:]' '[:lower:]')
+              iLower=$(echo "$i" | tr '[:upper:]' '[:lower:]')
+              aStr="-${aLower}"
+              COMBO="audio-${aLower}-icu-${iLower}"
+              echo "========================================="
+              echo "Building $COMBO (Cores: $CORES)"
+              echo "========================================="
+              
+              DIST_DIR="dist_${COMBO}"
+              
+              if [ "$i" == "OFF" ]; then iStr="-no_icu"; else iStr=""; fi
+              ARTIFACT_NAME="cosyvoice-${SHORT_SHA}-${{ matrix.os_name }}-${{ matrix.arch }}${aStr}${iStr}"
+              
+              CMAKE_ARGS=(
+                "-B" "$BUILD_DIR"
+                "-DCMAKE_BUILD_TYPE=Release"
+                "-DCMAKE_C_COMPILER=clang"
+                "-DCMAKE_CXX_COMPILER=${CXX:-clang++}"
+                "-G" "Ninja"
+                "-DORT_PREBUILT_DIR=${SHARED_DEPS}/onnxruntime"
+                "-DCOSYVOICE_ORT_VERSION=${{ inputs.ort_version }}"
+              )
+              
+              if [ -n "$SDKROOT" ]; then CMAKE_ARGS+=("-DCMAKE_OSX_SYSROOT=${SDKROOT}"); fi
+              if [ -n "$ICU_ROOT_PATH" ]; then CMAKE_ARGS+=("-DICU_ROOT=$ICU_ROOT_PATH"); fi
+              if [ -n "$SIMDE_INCLUDE_DIR" ]; then CMAKE_ARGS+=("-DSIMDE_INCLUDE_DIR=${SIMDE_INCLUDE_DIR}"); fi
+              
+              # Release artifacts are a FLAT directory (build/bin and build/lib are
+              # merged), so the runtime path has to resolve there:
+              #  - Linux: $ORIGIN is the only entry that resolves; $ORIGIN/../lib
+              #    does not exist. Single-quoted so the shell does not expand it.
+              #  - macOS: dyld has no current-directory fallback for @rpath, and a
+              #    literal CMAKE_BUILD_RPATH entry need not survive CMake, so hand
+              #    the flag to the linker directly.
+              #
+              # Only Linux follows llama.cpp's dlopen backend layout (backends as
+              # loadable libggml-cpu-<isa>.so modules); macOS keeps llama.cpp's
+              # classic versioned dylibs (libggml-cpu.0.dylib,
+              # libggml-metal.0.dylib). GGML_CPU_ALL_VARIANTS is deliberately NOT
+              # set: it would compile ggml-cpu once per ISA and every one of those
+              # modules is deleted from the artifact again.
+              if [ "${{ matrix.os_name }}" = "linux" ]; then
+                CMAKE_ARGS+=("-DGGML_BACKEND_DL=ON" "-DGGML_NATIVE=OFF" '-DCMAKE_BUILD_RPATH=$ORIGIN')
+              else
+                CMAKE_ARGS+=("-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,@loader_path"
+                             "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-rpath,@loader_path")
+              fi
+              
+              if [ "$i" == "OFF" ]; then CMAKE_ARGS+=("-DCOSYVOICE_NO_ICU=ON"); else CMAKE_ARGS+=("-DCOSYVOICE_NO_ICU=OFF"); fi
+              CMAKE_ARGS+=("-DCOSYVOICE_NO_AUDIO=OFF" "-DCOSYVOICE_AUDIO_BACKEND=$a")
+              
+              cmake "${CMAKE_ARGS[@]}"
+              
+              # CMake auto-disables SIMD on non-x86 when SIMDe is missing and only
+              # prints a STATUS line. An ARM64 release must not silently ship
+              # scalar-only kernels, so fail here instead.
+              if [ "${{ matrix.arch }}" = "arm64" ] && ! grep -q '^COSYVOICE_NO_SIMD:BOOL=OFF$' "$BUILD_DIR/CMakeCache.txt"; then
+                echo "::error::SIMDe was not picked up: the build fell back to scalar-only SIMD"
+                exit 1
+              fi
+              
+              cmake --build "$BUILD_DIR" --config Release -j "$CORES"
+              
+              rm -rf "$DIST_DIR"
+              mkdir -p "$DIST_DIR"
+              
+              if [ -d "$BUILD_DIR/bin/Release" ]; then BIN_DIR="$BUILD_DIR/bin/Release"; else BIN_DIR="$BUILD_DIR/bin"; fi
+              if [ -d "$BUILD_DIR/lib/Release" ]; then LIB_DIR="$BUILD_DIR/lib/Release"; else LIB_DIR="$BUILD_DIR/lib"; fi
+              
+              # -a preserves symlinks (e.g. ONNX Runtime's versioned dylib chain)
+              cp -a "$BIN_DIR"/* "$DIST_DIR"/ 2>/dev/null || true
+              cp -a "$LIB_DIR"/* "$DIST_DIR"/ 2>/dev/null || true
+              
+              # The frontend is always built, so ONNX Runtime always ships
+              rm -f "$DIST_DIR"/libonnxruntime*
+              cp -a "$SHARED_DEPS"/onnxruntime/lib/libonnxruntime*.so* "$DIST_DIR"/ 2>/dev/null || true
+              cp -a "$SHARED_DEPS"/onnxruntime/lib/libonnxruntime*.dylib* "$DIST_DIR"/ 2>/dev/null || true
+              # Drop ONNX Runtime debug-symbol bundles — large, not needed at runtime
+              find "$DIST_DIR" -name "*.dylib.dSYM" -type d -exec rm -rf {} + 2>/dev/null || true
+              # Upstream ORT macOS release ships the unversioned dylib as a duplicate real
+              # file; replace it with a symlink to the versioned one (runtime only uses
+              # libonnxruntime.1.dylib via its install name)
+              if [ -f "$DIST_DIR/libonnxruntime.dylib" ] && [ -e "$DIST_DIR/libonnxruntime.1.dylib" ]; then
+                rm -f "$DIST_DIR/libonnxruntime.dylib"
+                ln -sfn libonnxruntime.1.dylib "$DIST_DIR/libonnxruntime.dylib"
+              fi
+              
+              # Clean up specific files
+              find "$DIST_DIR" -name "*.a" -delete 2>/dev/null || true
+              find "$DIST_DIR" -name "*.lib" -delete 2>/dev/null || true
+              find "$DIST_DIR" -name "*.exp" -delete 2>/dev/null || true
+              find "$DIST_DIR" -name "*.pdb" -delete 2>/dev/null || true
+              # GGML is never bundled on any platform — users drop the
+              # libggml* shared libraries from a matching llama.cpp release
+              # into the same directory as the executables.
+              find "$DIST_DIR" -name "*ggml*" -delete 2>/dev/null || true
+              find "$DIST_DIR" -name "*icu*" -delete 2>/dev/null || true
+              find "$DIST_DIR" -name "*avcodec*" -delete 2>/dev/null || true
+              find "$DIST_DIR" -name "*avformat*" -delete 2>/dev/null || true
+              find "$DIST_DIR" -name "*avutil*" -delete 2>/dev/null || true
+              find "$DIST_DIR" -name "*swresample*" -delete 2>/dev/null || true
 
-                tar -czf "${ARTIFACT_NAME}.tgz" -C "$DIST_DIR" .
-                
-              done
+              tar -czf "${ARTIFACT_NAME}.tgz" -C "$DIST_DIR" .
+              
             done
           done
 
