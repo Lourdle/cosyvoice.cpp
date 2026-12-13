@@ -1,11 +1,14 @@
-#pragma once
+﻿#pragma once
 
 #include "cosyvoice-server.h"
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -76,7 +79,7 @@ inline int16_t float_to_pcm16(float value)
         value = -1.0f;
 
     const float scaled = value * 32767.0f;
-    long rounded = lroundf(scaled);
+    long rounded = std::lroundf(scaled);
     if (rounded < std::numeric_limits<int16_t>::min())
         rounded = std::numeric_limits<int16_t>::min();
     else if (rounded > std::numeric_limits<int16_t>::max())
@@ -239,7 +242,7 @@ struct connection_monitor
 };
 
 // Build a standard 44-byte RIFF/WAV header with a placeholder data size
-// (0x7FFFFFFF, meaning "until EOF" — accepted by most WAV players).
+// (0x7FFFFFFF, meaning "until EOF" - accepted by most WAV players).
 bool build_wav_header(std::string* output, uint32_t sample_rate);
 
 // Encode a single PCM chunk and write it to the DataSink.

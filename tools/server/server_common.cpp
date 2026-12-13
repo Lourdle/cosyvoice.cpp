@@ -1,4 +1,4 @@
-#include "tool_common.h"
+﻿#include "tool_common.h"
 #include "server_common.h"
 
 #include <atomic>
@@ -99,7 +99,7 @@ bool apply_generation_overrides(
     }
 
     // The sampler seed must vary across requests when the caller didn't pin
-    // one — pinning a single seed across the lifetime of a shared context
+    // one - pinning a single seed across the lifetime of a shared context
     // makes the sampler emit the same stop-token pattern for every text and
     // truncates the audio (e.g. a 55-char Japanese sentence collapses to
     // ~4.8s instead of the natural ~12s). Re-seeding here is the cheap part;
@@ -382,6 +382,7 @@ response_audio_format parse_response_format(const std::string& value)
     if (lowered == "flac") return response_audio_format::flac;
     if (lowered == "wav")  return response_audio_format::wav;
     if (lowered == "pcm")  return response_audio_format::pcm;
+    if (lowered == "opus") return response_audio_format::opus;
     return response_audio_format::unknown;
 }
 
@@ -397,6 +398,8 @@ const char* response_format_to_string(response_audio_format format)
         return "m4a";
     case response_audio_format::flac:
         return "flac";
+    case response_audio_format::opus:
+        return "opus";
     case response_audio_format::wav:
         return "wav";
     case response_audio_format::pcm:
