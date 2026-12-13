@@ -414,6 +414,15 @@ COSYVOICE_API uint32_t cosyvoice_generate_random_seed();
 // ----------------------------------------------------------------------------
 
 /**
+ * @brief Sentinel value for `cosyvoice_runtime_params_t::memory_pool_bytes`.
+ *
+ * Assigning it to `memory_pool_bytes` disables the internal memory pool even when
+ * `COSYVOICE_MEMORY_POOL_BYTES` is set. Any other value takes precedence over the
+ * environment variable.
+ */
+#define COSYVOICE_MEMORY_POOL_BYTES_DISABLED ((size_t)-1)
+
+/**
  * @brief Sentinel value for `cosyvoice_runtime_params_t::backend_path`.
  *
  * Assigning it to `backend_path` skips the backend shared-library scan entirely:
@@ -434,17 +443,17 @@ COSYVOICE_API uint32_t cosyvoice_generate_random_seed();
  */
 typedef struct cosyvoice_runtime_params
 {
-    uint64_t memory_pool_bytes; ///< Size in bytes of the preallocated memory pool. 0 reads `COSYVOICE_MEMORY_POOL_BYTES`; when that variable is unset or invalid, the pool is disabled.
+    size_t memory_pool_bytes;   ///< Size in bytes of the preallocated memory pool. 0 uses `COSYVOICE_MEMORY_POOL_BYTES` when that variable holds a valid byte count, otherwise the pool stays disabled. `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` forces the pool off, and any other value takes precedence over the variable.
     const char* backend_path;   ///< Directory used to load backend resources. NULL uses the default search path; `COSYVOICE_BACKEND_PATH_SKIP` skips loading. Only used during `cosyvoice_init_runtime()`.
 } cosyvoice_runtime_params_t;
 
 /**
  * @brief Initialize process-wide runtime options and backend resources.
- * @param params Optional runtime parameters. When null, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool, the default backend path is used, and `params_size` is ignored.
+ * @param params Optional runtime parameters. When null, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool when it holds a valid byte count, the default backend path is used, and `params_size` is ignored.
  * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_runtime_params_t)`. The current build accepts that size; any other value is rejected. Ignored when `params` is null.
  * @return True on success; false when the configuration is invalid, the runtime was already initialized, the GGML major version differs from the build-time `GGML_VERSION`, or the pool cannot be enabled after pooled containers have allocated.
  * @note Call before loading models or tokenizers. The runtime can be initialized only once per process.
- * @note `COSYVOICE_MEMORY_POOL_BYTES` is applied when the library is loaded and takes precedence over `memory_pool_bytes`; an explicit call still initializes backend resources.
+ * @note `memory_pool_bytes` takes precedence over `COSYVOICE_MEMORY_POOL_BYTES`: `0` defers to a valid variable, `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` forces the pool off, and any other value is applied with a warning when the variable is also set. The variable still applies when no runtime parameters are passed and no pool has been enabled yet.
  * @note `backend_path` is only read during this call; the caller may free the string afterwards.
  * @note When `backend_path` is NULL, backend shared libraries are loaded from the default search path; when it is a directory, they are loaded from that directory. Set it to `COSYVOICE_BACKEND_PATH_SKIP` to skip loading and use only backends already linked into the process.
  * @note An unrecognized `params_size` or an incompatible GGML major version is rejected with a warning without consuming the one-time initialization.

@@ -107,4 +107,4 @@ static_assert(sizeof(string) == sizeof(std::string), "pooled string must not add
 static_assert(sizeof(wstring) == sizeof(std::wstring), "pooled wstring must not add per-object overhead");
 static_assert(sizeof(vector<int>) == sizeof(std::vector<int>), "pooled vector must not add per-object overhead");
 
-bool cosyvoice_memory_pool_configure(uint64_t requested_bytes);
+bool cosyvoice_memory_pool_configure(std::size_t requested_bytes);

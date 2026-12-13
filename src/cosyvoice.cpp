@@ -287,7 +287,7 @@ bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t par
     }
 
     const char* backend_path = nullptr;
-    uint64_t requested_bytes = 0;
+    size_t requested_bytes = 0;
     if (params)
     {
         requested_bytes = params->memory_pool_bytes;
