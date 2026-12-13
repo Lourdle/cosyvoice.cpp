@@ -329,7 +329,7 @@ If provided at startup, the WebUI pre-populates the frontend configuration field
 |--------|-------------|
 | `--max-llm-len <value>` | Maximum LLM sequence length. Default: `4096`. |
 | `--threads, -j <value>` | CPU thread count. Default: `0` (hardware concurrency). |
-| `--memory-pool <size>` | Preallocate the process-wide C++ container pool. Accepts bytes or a `K`/`M`/`G` suffix (e.g. `64MiB`); `0` disables. Default: `0` (or `COSYVOICE_MEMORY_POOL_BYTES`, which takes precedence when valid). |
+| `--memory-pool <size>` | Preallocate the process-wide C++ container pool. Accepts bytes or a `K`/`M`/`G` suffix (e.g. `4MiB`); `0` defers to `COSYVOICE_MEMORY_POOL_BYTES`, `-1` disables. Default: `4MiB` (or `COSYVOICE_MEMORY_POOL_BYTES`, which wins when valid). |
 | `--sched-reserve <frames\|auto\|off>` | Pre-reserve the Flow scheduler and intermediate buffers at model load for a worst-case mel length. `auto`/`0` derives `n_max_seq * token_mel_ratio`; `N > 0` is clamped to that maximum; `off` disables. Default: `auto` in API mode, off in WebUI mode (or `COSYVOICE_SCHED_RESERVE`, which takes precedence when valid). The model fails to load if the reservation cannot fit. Skipped when a DiT KV cache is configured. When active, the startup banner reports the resolved frame count and estimated MiB per worker. |
 | `--inference-buffer-policy <shared\|balanced\|dedicated>` | Inference buffer policy. Default: `dedicated`. |
 | `--llm-kv-cache-type <f32\|f16\|bf16\|f8_e4m3\|q8_0\|q5_1\|q5_0\|q4_1\|q4_0\|k=<type>,v=<type>[,fallback=<type>]>` | LLM KV cache type. Single type (e.g. `q8_0`) uses the same format for K and V. Default: `k=q8_0,v=q4_0,fallback=q8_0`. |
@@ -905,7 +905,7 @@ Core options:
 - `--strict-seed <0|1>`: Strictly guarantee identical audio for the same sampler seed, at the cost of a small extra prefill pass. Disable for a slightly faster prefill (strict seed reproducibility is then no longer guaranteed). Default: `1` (enabled).
 - `--max-llm-len <value>`: Maximum input token count for LLM (`n_max_seq`). Default: `4096`. Must be a positive integer.
 - `--threads, -j <value>`: CPU thread count for model inference. Must be an unsigned 32-bit integer. Default: `0` (use current hardware concurrency).
-- `--memory-pool <size>`: Preallocate the process-wide pool for internal C++ containers. Accepts a byte count or a `K`/`M`/`G` binary suffix (e.g. `64MiB`); `0` disables. Default: `0` (or the `COSYVOICE_MEMORY_POOL_BYTES` env var, which takes precedence when valid). Applied when the runtime is initialized (before model load); ignored by `--list-backends` and `--frontend-only`.
+- `--memory-pool <size>`: Preallocate the process-wide pool for internal C++ containers. Accepts a byte count or a `K`/`M`/`G` binary suffix (e.g. `4MiB`); `0` defers to `COSYVOICE_MEMORY_POOL_BYTES`, `-1` disables. Default: `4MiB` (or the env var, which wins when valid). Applied when the runtime is initialized (before model load); ignored by `--list-backends` and `--frontend-only`.
 - `--sched-reserve <frames|auto|off>`: Pre-reserve the Flow scheduler and intermediate buffers at model load for a worst-case mel length. `auto`/`0` derives `n_max_seq * token_mel_ratio`; `N > 0` is clamped to that maximum; `off` disables the reservation. Default: off (or the `COSYVOICE_SCHED_RESERVE` env var, which takes precedence when valid). Applied when loading a model; ignored by `--list-backends` and `--frontend-only`. The model fails to load if the reservation cannot fit; the reservation is skipped when a DiT KV cache is configured. When active, the CLI prints a `sched_reserve` line (frames and estimated MiB) in the model info; use `--sched-reserve off` to remove it.
 - `--llm-kv-cache-type <f32|f16|bf16|f8_e4m3|q8_0|q5_1|q5_0|q4_1|q4_0|k=<type>,v=<type>[,fallback=<type>]>`: LLM KV cache type. Single type (e.g. `q8_0`) uses the same format for K and V. Use separate K/V types (e.g. `k=q8_0,v=q4_0`) for different formats. Default: `k=q8_0,v=q4_0,fallback=q8_0`. For 16-bit storage, prefer `f16` (more mantissa bits and wider backend support); use `bf16` only when `f16` overflows on models with very large activations, trading precision for fp32-like range.
 - `--inference-buffer-policy <shared|balanced|dedicated>`: Inference buffer policy. Only effective in interactive mode; non-interactive mode always uses `shared` for minimal memory footprint and fastest single-shot synthesis. Default: `dedicated`.
@@ -979,7 +979,7 @@ Required vs optional:
 - Required for normal TTS: `--model`, `--text`, `--output`, and one prompt source (`--prompt-speech` OR frontend inputs).
 - Required for `--frontend-only`: `--speech-tokenizer`, `--campplus`, audio input, `--prompt-speech-output`.
 - Optional parameters use defaults from CLI or model metadata:
-  - CLI defaults: `--speed=1.0`, `--max-llm-len=4096`, `--threads=0` (hardware concurrency), `--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`, `--mode=auto`, `--memory-pool=0` (or `COSYVOICE_MEMORY_POOL_BYTES`), `--sched-reserve=off` (or `COSYVOICE_SCHED_RESERVE`), `--llm-weight-fusion=1`, `--dit-weight-fusion=1`.
+  - CLI defaults: `--speed=1.0`, `--max-llm-len=4096`, `--threads=0` (hardware concurrency), `--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`, `--mode=auto`, `--memory-pool=4MiB` (or `COSYVOICE_MEMORY_POOL_BYTES`), `--sched-reserve=off` (or `COSYVOICE_SCHED_RESERVE`), `--llm-weight-fusion=1`, `--dit-weight-fusion=1`.
   - Sampling defaults (`temperature`, `top_k`, `top_p`, `win_size`, `tau_r`, token/text ratios) come from model config unless overridden by CLI.
 
 ## CLI Quick Reference
@@ -1001,7 +1001,7 @@ Required vs optional:
 | `--speed` | `1.0` | CLI |
 | `--max-llm-len` | `4096` | CLI |
 | `--threads` | `0` (hardware concurrency) | CLI |
-| `--memory-pool` | `0` (or `COSYVOICE_MEMORY_POOL_BYTES`) | CLI |
+| `--memory-pool` | `4MiB` (or `COSYVOICE_MEMORY_POOL_BYTES`) | CLI |
 | `--sched-reserve` | off (or `COSYVOICE_SCHED_RESERVE`) | CLI |
 | `--llm-kv-cache-type` | `k=q8_0,v=q4_0,fallback=q8_0` | CLI |
 | `--inference-buffer-policy` | `dedicated` (interactive) / `shared` (non-interactive) | CLI |

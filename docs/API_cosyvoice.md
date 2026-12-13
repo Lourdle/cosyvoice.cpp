@@ -538,10 +538,11 @@ Groups context creation options that affect backend behavior, memory planning, a
 
 ```c
 #define COSYVOICE_BACKEND_PATH_SKIP ((const char*)(UINTPTR_MAX))
+#define COSYVOICE_MEMORY_POOL_BYTES_DISABLED ((size_t)-1)
 
 typedef struct cosyvoice_runtime_params
 {
-    uint64_t memory_pool_bytes;
+    size_t memory_pool_bytes;
     const char* backend_path;
 } cosyvoice_runtime_params_t;
 ```
@@ -552,12 +553,12 @@ Process-wide runtime options passed to `cosyvoice_init_runtime()`. The call also
 
 ### Fields
 
-- `memory_pool_bytes`: Size in bytes of the preallocated internal memory pool. `0` reads `COSYVOICE_MEMORY_POOL_BYTES`; when that variable is unset or invalid, the pool is disabled.
+- `memory_pool_bytes`: Size in bytes of the preallocated internal memory pool. `0` uses `COSYVOICE_MEMORY_POOL_BYTES` when it holds a valid byte count and otherwise leaves the pool disabled. `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` forces the pool off, and any other value takes precedence over the variable.
 - `backend_path`: Directory used to load backend resources. `NULL` uses the default search path and loads backend shared libraries. `COSYVOICE_BACKEND_PATH_SKIP` skips `ggml_backend_load_all_from_path()` and uses only backends already linked into the process. Only used during `cosyvoice_init_runtime()`; the caller may free the string afterwards.
 
 ### Remarks
 
-The pool serves the library's internal per-request scratch containers (tokenizer scratch and outputs, text chunking, text normalization, and TTS/worker working buffers). Loaded model, vocabulary, prompt, and other persistent state use the system allocator. Requests up to 32 KiB are pooled; larger or over-aligned requests use the system allocator directly. The value is not a hard memory cap: when the preallocated arena is exhausted the pool continues from the system heap.
+The pool serves the library's internal per-request scratch containers (tokenizer scratch and outputs, text chunking, text normalization, and TTS/worker working buffers). Loaded model, vocabulary, prompt, and other persistent state use the system allocator. Requests up to 32 KiB are pooled; larger or over-aligned requests use the system allocator directly. Buffers that a context or worker keeps for its lifetime, such as the accumulated PCM of a request and the streaming mel cache, also use the system allocator and never enter the pool. The value is not a hard memory cap: when the preallocated arena is exhausted the pool continues from the system heap.
 
 New fields are appended at the end of this struct and guarded by `COSYVOICE_TARGET_VERSION`, so callers can select the struct layout of a particular release. Callers pass `sizeof` their own struct to `cosyvoice_init_runtime()`; the size identifies the struct version the caller was built against, and fields not present in that size keep their defaults. The current build accepts exactly `sizeof(cosyvoice_runtime_params_t)`; future builds will continue to accept older struct sizes they still support.
 
@@ -577,7 +578,7 @@ Initializes process-wide runtime options and backend resources.
 
 ### Parameters
 
-- `params`: Runtime options. When `NULL`, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool, `backend_path` behaves as `NULL`, and `params_size` is ignored. Setting `backend_path` to `COSYVOICE_BACKEND_PATH_SKIP` skips backend shared-library loading.
+- `params`: Runtime options. When `NULL`, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool when valid, `backend_path` behaves as `NULL`, and `params_size` is ignored. Setting `backend_path` to `COSYVOICE_BACKEND_PATH_SKIP` skips backend shared-library loading.
 - `params_size`: Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_runtime_params_t)`. The current build accepts that size; any other value is rejected with a warning.
 
 ### Return value
@@ -586,7 +587,7 @@ Initializes process-wide runtime options and backend resources.
 
 ### Remarks
 
-Call before loading models or tokenizers. The runtime can be initialized only once per process. A valid `COSYVOICE_MEMORY_POOL_BYTES` is applied when the library is loaded and takes precedence over `memory_pool_bytes`; an explicit call still initializes backend resources. When the variable is unset or invalid and `memory_pool_bytes` is `0`, the pool is disabled. Enabling the pool after pooled containers have allocated is rejected with a warning and leaves the system allocator active.
+Call before loading models or tokenizers. The runtime can be initialized only once per process. `memory_pool_bytes` takes precedence over `COSYVOICE_MEMORY_POOL_BYTES`: `0` defers to a valid variable, `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` forces the pool off, and any other value is applied with a warning when the variable is also set. The variable is still applied on the first pooled allocation when `cosyvoice_init_runtime()` is never called. Enabling the pool after pooled containers have allocated is rejected with a warning and leaves the system allocator active.
 
 `cosyvoice_init_backend()` and `cosyvoice_init_backend_from_path()` are legacy aliases for `cosyvoice_init_runtime()`; the former skips backend shared-library loading, the latter loads libraries from its path. Both apply the memory pool environment and consume the one-time runtime initialization.
 

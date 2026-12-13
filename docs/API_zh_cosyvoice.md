@@ -533,10 +533,11 @@ typedef struct cosyvoice_context_params
 
 ```c
 #define COSYVOICE_BACKEND_PATH_SKIP ((const char*)(UINTPTR_MAX))
+#define COSYVOICE_MEMORY_POOL_BYTES_DISABLED ((size_t)-1)
 
 typedef struct cosyvoice_runtime_params
 {
-    uint64_t memory_pool_bytes;
+    size_t memory_pool_bytes;
     const char* backend_path;
 } cosyvoice_runtime_params_t;
 ```
@@ -547,12 +548,12 @@ typedef struct cosyvoice_runtime_params
 
 ### 字段
 
-- `memory_pool_bytes`：预分配的内部内存池大小（字节）。`0` 表示读取 `COSYVOICE_MEMORY_POOL_BYTES`；该变量未设置或无效时禁用池。
+- `memory_pool_bytes`：预分配的内部内存池大小（字节）。`0` 表示在 `COSYVOICE_MEMORY_POOL_BYTES` 为有效字节数时使用它，否则保持池关闭。`COSYVOICE_MEMORY_POOL_BYTES_DISABLED` 强制关闭池，其它值优先于该变量。
 - `backend_path`：加载后端资源所用目录。`NULL` 使用默认搜索路径并加载后端共享库。`COSYVOICE_BACKEND_PATH_SKIP` 跳过 `ggml_backend_load_all_from_path()`，只使用已链接进进程的后端。仅在 `cosyvoice_init_runtime()` 调用期间使用；调用方随后可释放字符串。
 
 ### 备注
 
-该池服务于库内部按请求使用的临时容器（分词器工作缓冲和输出、文本分块、文本归一化、以及 TTS/worker 工作缓冲区）。加载后的模型、词表、prompt 和其它持久状态使用系统分配器。不超过 32 KiB 的请求由池服务；更大或要求超对齐的请求直接使用系统分配器。该值不是硬性内存上限：预分配的 arena 用尽后，池会继续从系统堆分配。
+该池服务于库内部按请求使用的临时容器（分词器工作缓冲和输出、文本分块、文本归一化、以及 TTS/worker 工作缓冲区）。加载后的模型、词表、prompt 和其它持久状态使用系统分配器。不超过 32 KiB 的请求由池服务；更大或要求超对齐的请求直接使用系统分配器。context 或 worker 终生持有的缓冲（例如一次请求累积的 PCM 和流式 mel 缓存）同样使用系统分配器，不进入池。该值不是硬性内存上限：预分配的 arena 用尽后，池会继续从系统堆分配。
 
 新字段会追加在结构体末尾，并由 `COSYVOICE_TARGET_VERSION` 裁剪。调用方始终把自己头文件里的 `sizeof` 传给 `cosyvoice_init_runtime()`；该大小即调用方编译时所用的结构体版本，该大小不包含的字段按默认值处理。当前构建只接受 `sizeof(cosyvoice_runtime_params_t)`；后续构建会继续接受其仍支持的旧结构体大小。
 
@@ -572,7 +573,7 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
 
 ### 参数
 
-- `params`：运行时选项。为 `NULL` 时，池使用 `COSYVOICE_MEMORY_POOL_BYTES`，`backend_path` 按 `NULL` 处理，`params_size` 被忽略。把 `backend_path` 设为 `COSYVOICE_BACKEND_PATH_SKIP` 可跳过后端共享库加载。
+- `params`：运行时选项。为 `NULL` 时，在 `COSYVOICE_MEMORY_POOL_BYTES` 有效的情况下用它配置池，`backend_path` 按 `NULL` 处理，`params_size` 被忽略。把 `backend_path` 设为 `COSYVOICE_BACKEND_PATH_SKIP` 可跳过后端共享库加载。
 - `params_size`：`params` 所指结构体的大小（字节）。传 `sizeof(cosyvoice_runtime_params_t)`。当前构建接受该大小；其它值会带警告拒绝。
 
 ### 返回值
@@ -581,7 +582,7 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
 
 ### 备注
 
-应在加载模型或分词器之前调用。每个进程只能初始化一次。有效的 `COSYVOICE_MEMORY_POOL_BYTES` 在库加载时生效，并优先于 `memory_pool_bytes`；显式调用仍会初始化后端资源。变量未设置或无效且 `memory_pool_bytes` 为 `0` 时，池被禁用。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。
+应在加载模型或分词器之前调用。每个进程只能初始化一次。`memory_pool_bytes` 优先于 `COSYVOICE_MEMORY_POOL_BYTES`：`0` 表示沿用有效的变量值，`COSYVOICE_MEMORY_POOL_BYTES_DISABLED` 强制关闭池，其它值直接生效，变量同时存在时会打印警告。即使从未调用 `cosyvoice_init_runtime()`，第一次经池分配时也会应用该变量。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。
 
 `cosyvoice_init_backend()` 和 `cosyvoice_init_backend_from_path()` 是 `cosyvoice_init_runtime()` 的 legacy 别名；前者跳过共享后端库加载，后者从指定路径加载共享后端库。两者都会应用内存池环境并消耗一次性运行时初始化机会。
 

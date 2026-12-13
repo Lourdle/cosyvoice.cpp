@@ -14,7 +14,7 @@ The runtime library (`cosyvoice`) and its tools read a small set of environment 
 | `COSYVOICE_DUMP_MEL` | Streaming TTS | Append new mel frames to a file for continuity debugging |
 | `COSYVOICE_STAGE_TIMING` | TTS inference | Log per-stage inference timings |
 | `COSYVOICE_SCHED_RESERVE` | Model load | Pre-reserve the Flow buffers for a worst-case mel length |
-| `COSYVOICE_MEMORY_POOL_BYTES` | Runtime init | Preallocate a process-wide pool for internal C++ containers, in bytes (0/unset disables) |
+| `COSYVOICE_MEMORY_POOL_BYTES` | Runtime init | Preallocate a process-wide pool for internal C++ containers, in bytes (`0` disables; unset leaves it to the tool default) |
 
 ## `COSYVOICE_SIMD_LEVEL`
 
@@ -156,13 +156,16 @@ Preallocates a process-wide memory pool for the library's per-request C++ scratc
 
 The value is a size in bytes:
 
-- unset or `0` —?disabled (the default).
-- `N > 0` —?enable the pool with an `N`-byte initial arena; the size is rounded up to the arena alignment (64 KiB).
-- negative or not a number —?disabled with a warning.
+- unset — the variable contributes nothing; the pool stays disabled unless `memory_pool_bytes` (or a tool default) enables it.
+- `0` — disable the pool.
+- `N > 0` — enable the pool with an `N`-byte initial arena; the size is rounded up to the arena alignment (64 KiB).
+- negative or not a number — ignored with a warning.
 
-The pool is process-global and can be initialized only once. The environment variable is applied when the library is loaded, before any library call, so it must be set before the process starts. `cosyvoice_init_runtime()` can be used instead of the variable; a valid variable value takes precedence over `memory_pool_bytes`, while the explicit call still initializes backend resources. When the variable is unset or invalid and `memory_pool_bytes` is `0`, the pool is disabled. Enabling the pool after pooled containers have already allocated is rejected with a warning and leaves the system allocator active. On the CLI, `--memory-pool <size>` sets `memory_pool_bytes`; `cosyvoice-server` accepts the same option. When the variable is also present, the tool prints a warning and the variable still wins if valid.
+The variable is applied when the runtime is initialized, or on the first pooled allocation when `cosyvoice_init_runtime()` is never called, so it must be set before either happens. `memory_pool_bytes` takes precedence: `0` defers to a valid variable, `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` (`-1`) forces the pool off, and any other value is applied with a warning when the variable is also set. Enabling the pool after pooled containers have already allocated is rejected with a warning and leaves the system allocator active.
 
-Pool setup and teardown are process-lifetime: the arena is not returned to the OS and is reused for the life of the process. The pool does not cover ggml/backend tensors, ICU-internal allocations, or `tools/`/`tests/` code. The startup banner and any warnings are printed once when the library is loaded, before the verbose log filter is installed, so they are visible even without `COSYVOICE_LOG_VERBOSE`.
+`cosyvoice-cli` and `cosyvoice-server` default `--memory-pool` to 4 MiB (measured single-request scratch peaks stay below 1 MiB), so the pool is on unless the variable holds a valid value or the option overrides it. Pass `--memory-pool -1` to disable it and `--memory-pool 0` to defer to the variable.
+
+Pool setup is process-lifetime: the arena is not returned to the OS and is reused for the life of the process. The pool does not cover ggml/backend tensors, ICU-internal allocations, or `tools/`/`tests/` code. The startup banner and any warnings are printed once during runtime initialization.
 
 Example:
 

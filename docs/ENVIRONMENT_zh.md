@@ -14,7 +14,7 @@
 | `COSYVOICE_DUMP_MEL` | 流式 TTS | 将新增 mel 帧追加写入文件，用于连续性调试 |
 | `COSYVOICE_STAGE_TIMING` | TTS 推理 | 输出各推理阶段的耗时 |
 | `COSYVOICE_SCHED_RESERVE` | 模型加载时 | 为 Flow 缓冲按最坏 mel 长度预预留 |
-| `COSYVOICE_MEMORY_POOL_BYTES` | 运行时初始化 | 为内部 C++ 容器预分配进程级内存池，单位为字节（0/未设置=关闭） |
+| `COSYVOICE_MEMORY_POOL_BYTES` | 运行时初始化 | 为内部 C++ 容器预分配进程级内存池，单位为字节（`0` 关闭；未设置时由工具默认值决定） |
 
 ## `COSYVOICE_SIMD_LEVEL`
 
@@ -157,13 +157,16 @@ COSYVOICE_SCHED_RESERVE=2048 cosyvoice-cli --model model.gguf --prompt-speech pr
 
 取值是字节数：
 
-- 未设置或 `0`——关闭（默认）。
+- 未设置——环境变量不提供取值；除非 `memory_pool_bytes`（或工具默认值）启用池，否则保持关闭。
+- `0`——关闭池。
 - `N > 0`——启用池，初始 arena 为 `N` 字节；会按 arena 对齐（64 KiB）向上取整。
-- 负数或非数字——关闭并打印警告。
+- 负数或非数字——忽略并打印警告。
 
-池是进程级的，只能初始化一次。环境变量在库被加载时、任何库调用之前生效，因此必须在进程启动前设置。也可以改用 `cosyvoice_init_runtime()`；有效的变量值优先于 `memory_pool_bytes`，而显式调用仍会初始化后端资源。变量未设置或无效且 `memory_pool_bytes` 为 `0` 时，池被禁用。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。在 CLI 上，`--memory-pool <size>` 用于设置 `memory_pool_bytes`；`cosyvoice-server` 也接受该参数。若同时设置了该变量，工具会打印警告，且变量有效时仍然优先。
+环境变量在运行时初始化时生效；如果从未调用 `cosyvoice_init_runtime()`，则在第一次经池分配时生效，因此必须在此之前设置。`memory_pool_bytes` 优先：`0` 表示沿用有效的变量值，`COSYVOICE_MEMORY_POOL_BYTES_DISABLED`（`-1`）强制关闭池，其它值直接生效，变量同时存在时会打印警告。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。
 
-池的创建与释放是进程生命周期的：arena 不会归还给操作系统，而是在进程存续期间复用。该池不覆盖 ggml/后端张量、ICU 内部的内存分配，也不覆盖 `tools/`/`tests/` 代码。启动横幅与警告信息在库被加载时打印一次，此时尚未安装 verbose 日志过滤，因此即使不设 `COSYVOICE_LOG_VERBOSE` 也能看到。
+`cosyvoice-cli` 与 `cosyvoice-server` 的 `--memory-pool` 默认是 4 MiB（实测单请求临时内存峰值低于 1 MiB），因此除非环境变量给出有效值或被选项覆盖，池默认开启。用 `--memory-pool -1` 关闭，用 `--memory-pool 0` 交给环境变量决定。
+
+池的创建是进程生命周期的：arena 不会归还给操作系统，而是在进程存续期间复用。该池不覆盖 ggml/后端张量、ICU 内部的内存分配，也不覆盖 `tools/`/`tests/` 代码。启动横幅与警告信息在运行时初始化时打印一次。
 
 示例：
 

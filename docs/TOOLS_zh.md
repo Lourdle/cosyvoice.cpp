@@ -322,7 +322,7 @@ WebUI 是一个现代化的单页应用，提供以下功能：
 |------|------|
 | `--max-llm-len <value>` | LLM 最大序列长度，默认 `4096`。 |
 | `--threads, -j <value>` | CPU 线程数，默认 `0`（硬件并发数）。 |
-| `--memory-pool <size>` | 预分配进程级 C++ 容器内存池。支持字节数或 `K`/`M`/`G` 后缀（例如 `64MiB`）；`0` 禁用。默认 `0`（或 `COSYVOICE_MEMORY_POOL_BYTES`，有效时优先）。 |
+| `--memory-pool <size>` | 预分配进程级 C++ 容器内存池。支持字节数或 `K`/`M`/`G` 后缀（例如 `4MiB`）；`0` 交给 `COSYVOICE_MEMORY_POOL_BYTES`，`-1` 关闭。默认 `4MiB`（或 `COSYVOICE_MEMORY_POOL_BYTES`，有效时优先）。 |
 | `--sched-reserve <frames\|auto\|off>` | 在模型加载时为最坏 mel 长度预留 Flow 调度器与中间缓冲。`auto`/`0` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会截断到该上限；`off` 关闭。默认在 API 模式下为 `auto`，WebUI 模式下关闭（或 `COSYVOICE_SCHED_RESERVE`，有效时优先）。预留失败会导致模型加载失败。配置了 DiT KV cache 时跳过。启用时，启动横幅会按 worker 报告解析后的帧数与估算 MiB。 |
 | `--concurrency, -c <value>` | 并发请求槽数，默认 `1`（仅 API 模式；WebUI 模式始终为单槽）。 |
 | `--inference-buffer-policy <shared\|balanced\|dedicated>` | 推理缓冲区策略，默认 `dedicated`。 |
@@ -894,7 +894,7 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 - `--strict-seed <0|1>`：严格保证相同 sampler seed 生成完全一致的音频，代价是多一次较小的 prefill 通道；关闭后 prefill 略快，但不再严格保证 seed 可复现。默认 `1`（启用）。
 - `--max-llm-len <value>`：LLM 最大输入 token 数（`n_max_seq`），默认 `4096`，必须为正整数。
 - `--threads, -j <value>`：模型推理使用的 CPU 线程数，必须是无符号 32 位整数；默认 `0`（使用当前硬件并发数）。
-- `--memory-pool <size>`：为内部 C++ 容器预分配进程级内存池。接受字节数或 `K`/`M`/`G` 二进制后缀（如 `64MiB`）；`0` 关闭。默认 `0`（或 `COSYVOICE_MEMORY_POOL_BYTES` 环境变量，有效值时优先）。在运行时初始化时生效（早于模型加载）；`--list-backends` 与 `--frontend-only` 下忽略。
+- `--memory-pool <size>`：为内部 C++ 容器预分配进程级内存池。接受字节数或 `K`/`M`/`G` 二进制后缀（如 `4MiB`）；`0` 交给 `COSYVOICE_MEMORY_POOL_BYTES`，`-1` 关闭。默认 `4MiB`（或环境变量，有效时优先）。在运行时初始化时生效（早于模型加载）；`--list-backends` 与 `--frontend-only` 下忽略。
 - `--sched-reserve <frames|auto|off>`：在模型加载时为最坏 mel 长度预留 Flow 调度器与中间缓冲。`auto`/`0` 按 `n_max_seq * token_mel_ratio` 推导；`N > 0` 会截断到该上限；`off` 关闭预留。默认关闭（或 `COSYVOICE_SCHED_RESERVE` 环境变量，有效时优先）。仅在加载模型时生效；`--list-backends` 与 `--frontend-only` 下忽略。预留失败会导致模型加载失败；配置了 DiT KV cache 时跳过预留。启用时，CLI 会在模型信息中打印 `sched_reserve` 行（帧数与估算 MiB）；使用 `--sched-reserve off` 可去除该行。
 - `--llm-kv-cache-type <f32|f16|bf16|f8_e4m3|q8_0|q5_1|q5_0|q4_1|q4_0|k=<type>,v=<type>[,fallback=<type>]>`：LLM KV cache 类型。单一类型（如 `q8_0`）为 K 和 V 使用相同格式。可使用独立 K/V 类型（如 `k=q8_0,v=q4_0`）指定不同格式。默认 `k=q8_0,v=q4_0,fallback=q8_0`。16 位存储优先用 `f16`（尾数更多、后端支持更广）；仅当模型激活值过大导致 `f16` 溢出时才用 `bf16`，以精度换取 fp32 级动态范围。
 - `--inference-buffer-policy <shared|balanced|dedicated>`：推理缓冲区策略。仅在交互模式下生效；非交互模式始终使用 `shared` 以最小化内存占用并获得最快的单次合成速度。默认 `dedicated`。
@@ -968,7 +968,7 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 - 常规 TTS 必填：`--model`、`--text`、`--output`，以及一个提示源（`--prompt-speech` 或前端输入）。
 - `--frontend-only` 必填：`--speech-tokenizer`、`--campplus`、音频输入、`--prompt-speech-output`。
 - 可选参数默认值来自 CLI 或模型元数据：
-  - CLI 默认：`--speed=1.0`、`--max-llm-len=4096`、`--threads=0`（硬件并发数）、`--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`、`--mode=auto`、`--memory-pool=0`（或 `COSYVOICE_MEMORY_POOL_BYTES`）、`--sched-reserve=off`（或 `COSYVOICE_SCHED_RESERVE`）、`--llm-weight-fusion=1`、`--dit-weight-fusion=1`。
+  - CLI 默认：`--speed=1.0`、`--max-llm-len=4096`、`--threads=0`（硬件并发数）、`--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`、`--mode=auto`、`--memory-pool=4MiB`（或 `COSYVOICE_MEMORY_POOL_BYTES`）、`--sched-reserve=off`（或 `COSYVOICE_SCHED_RESERVE`）、`--llm-weight-fusion=1`、`--dit-weight-fusion=1`。
   - 采样默认（`temperature/top_k/top_p/win_size/tau_r/token-text ratio`）来自模型配置，未传参数时不变。
 
 ## CLI 快速索引
@@ -990,7 +990,7 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 | `--speed` | `1.0` | CLI |
 | `--max-llm-len` | `4096` | CLI |
 | `--threads` | `0`（硬件并发数） | CLI |
-| `--memory-pool` | `0`（或 `COSYVOICE_MEMORY_POOL_BYTES`） | CLI |
+| `--memory-pool` | `4MiB`（或 `COSYVOICE_MEMORY_POOL_BYTES`） | CLI |
 | `--sched-reserve` | 关闭（或 `COSYVOICE_SCHED_RESERVE`） | CLI |
 | `--llm-kv-cache-type` | `k=q8_0,v=q4_0,fallback=q8_0` | CLI |
 | `--inference-buffer-policy` | `dedicated`（交互模式）/ `shared`（非交互模式） | CLI |
