@@ -81,9 +81,11 @@ license file is retained and distributed.
 ## KissFFT (FFT reference/adaptation)
 
 - Upstream: https://github.com/mborgerding/kissfft
-- Local usage: `src/fft.cpp`, `src/fft.h`
-- Usage in this project: FFT core logic references/adapts the KissFFT mixed-radix
-  design; SIMD optimization/integration is implemented in this project.
+- Local usage: `src/fft.cpp`, `src/fft.h`, `src/simd-kernels-impl.h`
+- Usage in this project: FFT core logic and the radix-2/3/4/5 and generic
+  butterflies reference/adapt the KissFFT mixed-radix design
+  (`src/simd-kernels-impl.h`); SIMD optimization/integration is implemented in
+  this project.
 - Upstream copyright: Copyright (c) 2003-2010 Mark Borgerding
 - License: BSD-3-Clause
 - License text location: https://github.com/mborgerding/kissfft/blob/master/COPYING
@@ -122,7 +124,7 @@ license file is retained and distributed.
 - How it is obtained: on Windows, when no usable FFmpeg is found in
   `FFMPEG_PREBUILT_DIR`, the build downloads a BtbN prebuilt package from
   https://github.com/BtbN/FFmpeg-Builds/releases (win64 or winarm64,
-  `ffmpeg-n8.1-latest-*-lgpl-shared-8.1.zip`). On other platforms FFmpeg is located via
+  `ffmpeg-n9.1-latest-*-lgpl-shared-9.1.zip`). On other platforms FFmpeg is located via
   `FFMPEG_PREBUILT_DIR` or the system library search path.
 - License: the default BtbN package is LGPL-2.1-or-later and contains no GPL-only
   components. A GPL-enabled FFmpeg is only involved if you build or supply one yourself
