@@ -146,8 +146,9 @@ static void print_usage(const char* argv0)
     printf("  --max-llm-len <value>                       Maximum LLM sequence length. Default: " COSYVOICE_DEFAULT_LLM_MAX_SEQ_LEN_STR ".\n");
     printf("  --threads, -j <value>                       CPU thread count. Default: 0 (hardware concurrency).\n");
     printf("  --memory-pool <size>                        Preallocate the process-wide C++ container pool.\n");
-    printf("                                              Accepts bytes or a K/M/G suffix (e.g. 64MiB). 0 disables.\n");
-    printf("                                              Default: 0 (or the COSYVOICE_MEMORY_POOL_BYTES env var).\n");
+    printf("                                              Accepts bytes or a K/M/G suffix (e.g. 64MiB).\n");
+    printf("                                              Default: 4MiB (or COSYVOICE_MEMORY_POOL_BYTES when valid).\n");
+    printf("                                              0 defers to the env var, -1 disables the pool.\n");
     printf("  --sched-reserve <frames|auto|off>           Pre-reserve Flow scheduler buffers at model load for this\n");
     printf("                                              many mel frames. auto/0 derives from --max-llm-len; off disables.\n");
     printf("                                              Default: auto in API mode, off in WebUI mode\n");
@@ -288,8 +289,7 @@ static void init_backend_runtime(const server_options& options)
 {
     cosyvoice_runtime_params_t params{};
     params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
-    if (options.has_memory_pool)
-        params.memory_pool_bytes = options.memory_pool_bytes;
+    params.memory_pool_bytes = resolve_memory_pool_bytes(options.has_memory_pool, options.memory_pool_bytes);
     cosyvoice_init_runtime(&params, sizeof(params));
 }
 
@@ -668,7 +668,9 @@ int tool_entry(int argc, char** argv)
         server_runtime runtime;
         server_options  empty_opts;
 
-        cosyvoice_init_runtime(nullptr, 0);
+        cosyvoice_runtime_params_t params{};
+        params.memory_pool_bytes = resolve_memory_pool_bytes(empty_opts.has_memory_pool, empty_opts.memory_pool_bytes);
+        cosyvoice_init_runtime(&params, sizeof(params));
 
         runtime.host       = empty_opts.host;
         runtime.port       = empty_opts.port;
@@ -846,9 +848,13 @@ int tool_entry(int argc, char** argv)
             else if (str_casecmp(arg, "--memory-pool") == 0)
             {
                 const auto value = get_arg_value();
-                if (!parse_size_arg(value, &options.memory_pool_bytes))
+                if (value && std::strcmp(value, "-1") == 0)
                 {
-                    fprintf(stderr, "Error: invalid --memory-pool value \"%s\". Use a byte count or a K/M/G suffix (e.g. 64MiB).\n", value);
+                    options.memory_pool_bytes = COSYVOICE_MEMORY_POOL_BYTES_DISABLED;
+                }
+                else if (!parse_size_arg(value, &options.memory_pool_bytes))
+                {
+                    fprintf(stderr, "Error: invalid --memory-pool value \"%s\". Use a byte count or a K/M/G suffix (e.g. 64MiB), 0, or -1.\n", value);
                     return 1;
                 }
                 options.has_memory_pool = true;
@@ -1163,9 +1169,9 @@ int tool_entry(int argc, char** argv)
 
         if (options.has_memory_pool)
         {
-            const char* env = std::getenv("COSYVOICE_MEMORY_POOL_BYTES");
-            if (env && *env)
-                fprintf(stderr, "Warning: COSYVOICE_MEMORY_POOL_BYTES is set; it takes precedence over --memory-pool when valid.\n");
+            uint64_t env_bytes = 0;
+            if (options.memory_pool_bytes != 0 && memory_pool_env_bytes(&env_bytes))
+                fprintf(stderr, "Warning: --memory-pool overrides COSYVOICE_MEMORY_POOL_BYTES.\n");
         }
         if (options.has_llm_weight_fusion && options.llm_weight_fusion)
         {
