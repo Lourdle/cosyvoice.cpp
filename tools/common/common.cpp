@@ -187,6 +187,40 @@ bool is_valid_sched_reserve_env(std::string_view value)
     return ec == std::errc{} && ptr == value.data() + value.size() && number >= 0;
 }
 
+bool memory_pool_env_bytes(uint64_t* bytes)
+{
+    const char* env = std::getenv("COSYVOICE_MEMORY_POOL_BYTES");
+    if (!env)
+        return false;
+
+    std::string_view value(env);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
+        value.remove_prefix(1);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
+        value.remove_suffix(1);
+    if (value.empty())
+        return false;
+
+    uint64_t parsed = 0;
+    const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+    if (ec != std::errc{} || ptr != value.data() + value.size())
+        return false;
+
+    *bytes = parsed;
+    return true;
+}
+
+size_t resolve_memory_pool_bytes(bool explicit_value, uint64_t value)
+{
+    if (explicit_value)
+        return static_cast<size_t>(value);
+
+    uint64_t env_bytes = 0;
+    if (memory_pool_env_bytes(&env_bytes))
+        return 0;
+    return static_cast<size_t>(kDefaultMemoryPoolBytes);
+}
+
 std::string get_local_timestamp_ms()
 {
     const auto now = std::chrono::system_clock::now();
