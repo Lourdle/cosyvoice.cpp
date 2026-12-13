@@ -391,7 +391,9 @@ struct cosyvoice_tts_context : cosyvoice_tokenization_result_impl, cosyvoice_pro
     size_t prefix_len;
     uint32_t flags;
     uint32_t fade_samples;
-    vector<float> combined_pcm;
+    // Whole-request PCM: tens to hundreds of KiB, owned by the context and only
+    // ever growing, so it stays on the system allocator instead of the pool.
+    std::vector<float> combined_pcm;
 };
 
 cosyvoice_tts_context_t cosyvoice_tts_context_new(cosyvoice_context_t ctx, cosyvoice_prompt_t prompt)

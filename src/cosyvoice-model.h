@@ -16,6 +16,7 @@
 #include <set>
 #include <memory>
 #include <shared_mutex>
+#include <vector>
 
 // Consecutive silent speech tokens that survive the FSQ filter and reach the
 // vocoder. Kept next to the worker fields that use it so the accept path,
@@ -109,7 +110,10 @@ struct cosyvoice_worker_context
     cosyvoice_builtin_sampler_rng_policy_t builtin_sampler_rng_policy;
 
     uint32_t chunk_size;
-    vector<float> flow_cache;
+    // Streaming mel cache: megabytes at the default reservation, held by the
+    // worker for its lifetime and only ever growing, so it stays on the system
+    // allocator instead of the pool.
+    std::vector<float> flow_cache;
     // Streaming re-renders the whole accumulated mel each chunk, matching the
     // reference implementation, and crops away the already-emitted prefix at
     // this sample offset before handing the result to the caller.
