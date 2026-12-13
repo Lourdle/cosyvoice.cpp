@@ -327,18 +327,21 @@ initialization, initialize the pool early, verify that a second initialization
 is rejected, and normalize text from four threads; run with `late` to make a
 pooled allocation first and verify that a later initialization is rejected;
 run with `zero` to verify that `memory_pool_bytes == 0` falls back to the
-environment (or disables the pool) and still consumes the one-time
-initialization.
+environment (or disables the pool); run with `disabled` to verify that
+`COSYVOICE_MEMORY_POOL_BYTES_DISABLED` initializes with the system allocator.
+All modes consume the one-time initialization.
 
-Run the `late` mode without `COSYVOICE_MEMORY_POOL_BYTES` set: a valid variable
-value is applied when the library is loaded and takes precedence over
-`memory_pool_bytes`. The `zero` mode can also be run with the variable set to
-`0`, a byte count, or an invalid value to check the fallback behavior.
+Run the `late` mode without `COSYVOICE_MEMORY_POOL_BYTES` set: with the runtime
+uninitialized, only the environment can supply a pool size. The `zero` mode can
+also be run with the variable set to `0`, a byte count, or an invalid value to
+check the fallback behavior. The `disabled` mode can be run with the variable
+set to a byte count to check that `memory_pool_bytes` still wins.
 
 ```sh
 build/bin/test-memory-pool
 build/bin/test-memory-pool late
 build/bin/test-memory-pool zero
+build/bin/test-memory-pool disabled
 ```
 
 Each mode prints `PASS` on success.
