@@ -173,34 +173,81 @@ function(cosyvoice_fetch_github_max_semver_tag REPO OUT_TAG)
   set(${OUT_TAG} "${_best_tag}" PARENT_SCOPE)
 endfunction()
 
+# The upstream Linux downloads (ICU's Ubuntu 24.04 tarball, BtbN's
+# linux64/linuxarm64 FFmpeg) are glibc binaries. musl, uClibc and bionic also
+# report CMAKE_SYSTEM_NAME=Linux (Android itself is detected separately), so the
+# download branches must check the libc instead of the system name.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include(CheckCSourceCompiles)
+  check_c_source_compiles("
+    #include <stdlib.h>
+    #ifndef __GLIBC__
+    #error not glibc
+    #endif
+    int main(void) { return 0; }" COSYVOICE_LIBC_IS_GLIBC)
+  # The ICU Linux tarball is built on Ubuntu 24.04, so its glibc floor is 2.39
+  # even though BtbN's FFmpeg builds target an older one.
+  check_c_source_compiles("
+    #include <stdlib.h>
+    #if !defined(__GLIBC__) || __GLIBC__ < 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ < 39)
+    #error glibc older than 2.39
+    #endif
+    int main(void) { return 0; }" COSYVOICE_LIBC_GLIBC_GE_239)
+
+  if(NOT COSYVOICE_LIBC_IS_GLIBC)
+    message(STATUS "Linux libc: non-glibc (upstream binary downloads disabled)")
+  elseif(NOT COSYVOICE_LIBC_GLIBC_GE_239)
+    message(STATUS "Linux libc: glibc < 2.39 (ICU download disabled)")
+  else()
+    message(STATUS "Linux libc: glibc >= 2.39")
+  endif()
+endif()
+
 # 3. ICU
 if(NOT COSYVOICE_NO_ICU)
+  if(NOT COSYVOICE_ICU_VERSION MATCHES "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$")
+    message(FATAL_ERROR
+      "COSYVOICE_ICU_VERSION='${COSYVOICE_ICU_VERSION}' is not an ICU version "
+      "(expected e.g. 79.1). Pass -DCOSYVOICE_ICU_VERSION=<x.y>, or point "
+      "-DICU_PREBUILT_DIR at an existing ICU tree.")
+  endif()
+  string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _icu_version_match "${COSYVOICE_ICU_VERSION}")
+  set(_ICU_MAJOR "${CMAKE_MATCH_1}")
+  set(_ICU_MINOR "${CMAKE_MATCH_2}")
+
+  # Only a previous download lives in the default directory; a caller-supplied
+  # ICU_PREBUILT_DIR wins unconditionally and is never deleted. Without this a
+  # changed COSYVOICE_ICU_VERSION would silently keep the old tree.
+  if(EXISTS "${ICU_PREBUILT_DIR}/include/unicode/uvernum.h"
+     AND "${ICU_PREBUILT_DIR}" STREQUAL "${CMAKE_BINARY_DIR}/_deps/icu")
+    file(STRINGS "${ICU_PREBUILT_DIR}/include/unicode/uvernum.h" _icu_cached_version
+      REGEX "^#define U_ICU_VERSION \"")
+    if(_icu_cached_version MATCHES "\"([^\"]+)\"")
+      set(_ICU_CACHED_VERSION "${CMAKE_MATCH_1}")
+      if(NOT _ICU_CACHED_VERSION STREQUAL COSYVOICE_ICU_VERSION)
+        message(STATUS
+          "ICU ${_ICU_CACHED_VERSION} in ${ICU_PREBUILT_DIR} does not match "
+          "COSYVOICE_ICU_VERSION=${COSYVOICE_ICU_VERSION}; re-downloading")
+        file(REMOVE_RECURSE "${ICU_PREBUILT_DIR}")
+      endif()
+    endif()
+  endif()
+
   if(NOT EXISTS "${ICU_PREBUILT_DIR}/include/unicode/utypes.h")
+    # Resolution order matches ONNX Runtime below: prebuilt tree -> system ICU ->
+    # upstream download. The download is the fallback, not the default: the
+    # distro ICU major tracks the Ubuntu release (24.04 ships libicuuc.so.74,
+    # 26.04 ships .78) and the text normalizer's RBNF/CLDR output depends on the
+    # major, so the release workflow removes the runner's libicu-dev to make
+    # find_package() miss and force the download. The release comes from
+    # COSYVOICE_ICU_VERSION (default 79.1) rather than a GitHub query: the
+    # release workflow passes one version to every job, so the platforms agree.
     find_package(ICU COMPONENTS i18n uc data QUIET)
 
     if(ICU_FOUND)
       message(STATUS "Found ICU via find_package: ${ICU_INCLUDE_DIRS}")
-    else()
-      if(WIN32)
-        message(STATUS "ICU not found. Downloading pre-built Windows binaries to ${ICU_PREBUILT_DIR}...")
-
-        set(_ICU_FALLBACK_VERSION "78.2")
-        set(_ICU_FALLBACK_TAG "release-78.2")
-        set(_ICU_RELEASE_TAG "")
-        set(_ICU_LATEST_OK FALSE)
-        cosyvoice_fetch_github_latest_tag("unicode-org/icu" _ICU_RELEASE_TAG)
-
-        if(_ICU_RELEASE_TAG MATCHES "^release-([0-9]+)\.([0-9]+)$")
-          set(_ICU_VERSION_MAJOR "${CMAKE_MATCH_1}")
-          set(_ICU_VERSION_MINOR "${CMAKE_MATCH_2}")
-          set(_ICU_VERSION "${_ICU_VERSION_MAJOR}.${_ICU_VERSION_MINOR}")
-          set(_ICU_LATEST_OK TRUE)
-          message(STATUS "ICU latest release: tag=${_ICU_RELEASE_TAG}, version=${_ICU_VERSION}")
-        else()
-          set(_ICU_VERSION "${_ICU_FALLBACK_VERSION}")
-          set(_ICU_RELEASE_TAG "${_ICU_FALLBACK_TAG}")
-          message(STATUS "Failed to query latest ICU release; using configured version=${_ICU_VERSION}")
-        endif()
+    elseif(WIN32)
+        message(STATUS "ICU not found. Downloading pre-built Windows binaries (ICU ${COSYVOICE_ICU_VERSION}) to ${ICU_PREBUILT_DIR}...")
 
         if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
           set(_ICU_ASSET_ARCH "WinARM64")
@@ -208,21 +255,17 @@ if(NOT COSYVOICE_NO_ICU)
           set(_ICU_ASSET_ARCH "Win64")
         endif()
 
-        # ICU release assets are named after the MSVC toolchain that produced
-        # them (78.x ships *-MSVC2022.zip, 79.x ships *-MSVC2026.zip). Probe
-        # both toolset names for the latest version, then fall back to the
-        # pinned version. ICU import libraries are toolset-agnostic, so a
-        # MSVC2026 build links fine with an older toolchain as well.
+        # The asset name carries the MSVC toolchain that produced it (78.x
+        # shipped *-MSVC2022.zip, 79.x switched to *-MSVC2026.zip) and older
+        # releases spell the tag with a dash (release-77-1). Probe both tag
+        # spellings and the toolchains ICU has used: import libraries are
+        # toolset-agnostic, so a newer build links and runs with an older MSVC.
         set(_ICU_CANDIDATES "")
-        if(_ICU_LATEST_OK)
-          foreach(_tc MSVC2022 MSVC2026)
-            list(APPEND _ICU_CANDIDATES "${_ICU_VERSION}|${_ICU_RELEASE_TAG}|${_tc}")
+        foreach(_tag "release-${COSYVOICE_ICU_VERSION}" "release-${_ICU_MAJOR}-${_ICU_MINOR}")
+          foreach(_tc MSVC2026 MSVC2022 MSVC2019)
+            list(APPEND _ICU_CANDIDATES "${COSYVOICE_ICU_VERSION}|${_tag}|${_tc}")
           endforeach()
-        endif()
-        foreach(_tc MSVC2022 MSVC2026)
-          list(APPEND _ICU_CANDIDATES "${_ICU_FALLBACK_VERSION}|${_ICU_FALLBACK_TAG}|${_tc}")
         endforeach()
-        list(REMOVE_DUPLICATES _ICU_CANDIDATES)
 
         set(ICU_ZIP_URL "")
         set(_ICU_ATTEMPTED "")
@@ -281,6 +324,95 @@ if(NOT COSYVOICE_NO_ICU)
             "ICU downloaded but could not locate include/unicode/utypes.h under ${CMAKE_BINARY_DIR}/_deps"
           )
         endif()
+      elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(NOT COSYVOICE_LIBC_IS_GLIBC)
+          message(FATAL_ERROR
+            "The upstream Linux ICU tarball is built against glibc and cannot be "
+            "used on this libc (musl/uClibc/bionic). Install the distro ICU "
+            "development package (e.g. `apk add icu-dev` on Alpine), or point "
+            "-DICU_PREBUILT_DIR at an ICU built for this libc. The prebuilt "
+            "release archives are glibc-only as well.")
+        elseif(NOT COSYVOICE_LIBC_GLIBC_GE_239)
+          message(FATAL_ERROR
+            "The ICU Linux tarballs are built on Ubuntu 24.04 and need "
+            "glibc >= 2.39. Install the distro ICU development package (e.g. "
+            "`apt install libicu-dev`), or point -DICU_PREBUILT_DIR at an ICU "
+            "built for this system.")
+        endif()
+
+        message(STATUS "ICU not found. Downloading pre-built Linux binaries (ICU ${COSYVOICE_ICU_VERSION}) to ${ICU_PREBUILT_DIR}...")
+
+        # Upstream publishes Linux binaries only for x86_64, and each release
+        # carries builds for specific distros. Ubuntu 24.04 is the one the
+        # release artifacts are built on (glibc 2.39) so it is probed first;
+        # Ubuntu 22.04 (glibc 2.35) is only a fallback for older ICU releases
+        # (78.x shipped 22.04, 79.x switched to 24.04). 26.04 is deliberately
+        # not probed: that build is glibc 2.43 and would silently raise the
+        # floor documented in the release notes.
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+          message(FATAL_ERROR
+            "ICU publishes no Linux arm64 binary and no system ICU was found. "
+            "Build ICU from source and point -DICU_PREBUILT_DIR at the install "
+            "prefix (see docs/BUILD.md), or install the ICU development package "
+            "(libicu-dev on Ubuntu).")
+        endif()
+
+        # Older releases spell the tag with a dash (release-77-1); probe both.
+        set(_ICU_CANDIDATES "")
+        foreach(_tag "release-${COSYVOICE_ICU_VERSION}" "release-${_ICU_MAJOR}-${_ICU_MINOR}")
+          foreach(_sfx "Ubuntu24.04-x64" "Ubuntu22.04-x64")
+            list(APPEND _ICU_CANDIDATES "${COSYVOICE_ICU_VERSION}|${_tag}|${_sfx}")
+          endforeach()
+        endforeach()
+
+        set(ICU_TGZ_URL "")
+        set(_ICU_ATTEMPTED "")
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+        foreach(_candidate IN LISTS _ICU_CANDIDATES)
+          string(REPLACE "|" ";" _fields "${_candidate}")
+          list(GET _fields 0 _icu_candidate_version)
+          list(GET _fields 1 _icu_candidate_tag)
+          list(GET _fields 2 _icu_candidate_suffix)
+          set(_icu_candidate_url "https://github.com/unicode-org/icu/releases/download/${_icu_candidate_tag}/icu4c-${_icu_candidate_version}-${_icu_candidate_suffix}.tgz")
+          message(STATUS "ICU download URL: ${_icu_candidate_url}")
+          file(DOWNLOAD "${_icu_candidate_url}" "${CMAKE_BINARY_DIR}/_deps/icu.tgz" STATUS DL_STATUS TLS_VERIFY ON)
+          list(GET DL_STATUS 0 DL_ERR_CODE)
+          if(DL_ERR_CODE EQUAL 0)
+            set(ICU_TGZ_URL "${_icu_candidate_url}")
+            set(_ICU_VERSION "${_icu_candidate_version}")
+            set(_ICU_RELEASE_TAG "${_icu_candidate_tag}")
+            break()
+          endif()
+          list(APPEND _ICU_ATTEMPTED "  ${_icu_candidate_url}")
+        endforeach()
+
+        if(ICU_TGZ_URL STREQUAL "")
+          message(FATAL_ERROR "Failed to download ICU. Tried:\n${_ICU_ATTEMPTED}")
+        endif()
+
+        message(STATUS "Using ICU ${_ICU_VERSION} (${ICU_TGZ_URL})")
+
+        # The tarball is a DESTDIR-style tree (icu/usr/local/{include,lib}), so
+        # strip three components to land on the prefix root. libicu{uc,i18n}
+        # import the code, libicudata.so carries the CLDR tables.
+        file(MAKE_DIRECTORY "${ICU_PREBUILT_DIR}")
+        execute_process(
+          COMMAND tar xzf "${CMAKE_BINARY_DIR}/_deps/icu.tgz" --strip-components=3 -C "${ICU_PREBUILT_DIR}"
+          RESULT_VARIABLE _icu_tar_status
+        )
+        if(NOT _icu_tar_status EQUAL 0)
+          message(FATAL_ERROR "Failed to extract the ICU archive (tar exit ${_icu_tar_status})")
+        endif()
+        if(NOT EXISTS "${ICU_PREBUILT_DIR}/include/unicode/utypes.h")
+          message(FATAL_ERROR
+            "ICU ${_ICU_VERSION} was extracted to ${ICU_PREBUILT_DIR} but "
+            "include/unicode/utypes.h is missing; the upstream tarball layout changed")
+        endif()
+      elseif(ANDROID)
+        message(FATAL_ERROR
+          "ICU is not available for Android cross builds: the Linux download "
+          "targets glibc and cannot be used. Provide an NDK-compatible ICU via "
+          "-DICU_PREBUILT_DIR=<prefix>, or configure with -DCOSYVOICE_NO_ICU=ON.")
       else()
         find_package(PkgConfig QUIET)
         if(PkgConfig_FOUND)
@@ -302,9 +434,8 @@ if(NOT COSYVOICE_NO_ICU)
             target_link_libraries(ICU::data INTERFACE PkgConfig::ICU)
           endif()
         else()
-          message(FATAL_ERROR "ICU not found! Please install libicu-dev (Linux) or icu4c (macOS), or make sure pkg-config can find ICU.")
+          message(FATAL_ERROR "ICU not found! Install the ICU development package (libicu-dev on Linux, icu4c on macOS), or make sure pkg-config can find it.")
         endif()
-      endif()
     endif()
   endif()
 
@@ -524,17 +655,164 @@ endif()
 if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
     set(FFMPEG_FOUND FALSE)
 
-    if(EXISTS "${FFMPEG_PREBUILT_DIR}/include/libavcodec/avcodec.h")
+    # Resolution order mirrors ONNX Runtime: FFMPEG_PREBUILT_DIR -> system
+    # FFmpeg (pkg-config, then headers/libraries) -> pinned upstream download.
+    # Windows and Linux download the same BtbN build, so the linked soname is
+    # identical on both (avcodec-63.dll / libavcodec.so.63) and independent of
+    # whichever FFmpeg major the build host ships. macOS uses Homebrew.
+    # Android skips host pkg-config and never takes the glibc download: the NDK
+    # build supplies FFMPEG_PREBUILT_DIR or uses the MINIAUDIO backend.
+    if(NOT EXISTS "${FFMPEG_PREBUILT_DIR}/include/libavcodec/avcodec.h" AND NOT ANDROID)
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(FFMPEG_PC QUIET IMPORTED_TARGET libavcodec libavformat libavutil libswresample)
+        endif()
+
+        if(FFMPEG_PC_FOUND)
+            message(STATUS "Found FFmpeg via pkg-config: ${FFMPEG_PC_LINK_LIBRARIES}")
+            add_library(ffmpeg INTERFACE IMPORTED)
+            target_link_libraries(ffmpeg INTERFACE PkgConfig::FFMPEG_PC)
+            set(FFMPEG_FOUND TRUE)
+        else()
+            find_path(FFMPEG_INCLUDE_DIR NAMES libavcodec/avcodec.h HINTS
+                "/opt/homebrew/include" "/usr/local/include"
+                "/usr/include/x86_64-linux-gnu" "/usr/include/aarch64-linux-gnu"
+                "/usr/include/arm-linux-gnueabihf" "/usr/include/arm-linux-gnueabi"
+                "/usr/include"
+            )
+            find_library(FFMPEG_AVCODEC_LIBRARY NAMES avcodec HINTS
+                "/opt/homebrew/lib" "/usr/local/lib"
+                "/usr/lib/x86_64-linux-gnu" "/usr/lib/aarch64-linux-gnu"
+                "/usr/lib/arm-linux-gnueabihf" "/usr/lib/arm-linux-gnueabi"
+                "/usr/lib" "/usr/lib64"
+            )
+            find_library(FFMPEG_AVFORMAT_LIBRARY NAMES avformat HINTS
+                "/opt/homebrew/lib" "/usr/local/lib"
+                "/usr/lib/x86_64-linux-gnu" "/usr/lib/aarch64-linux-gnu"
+                "/usr/lib/arm-linux-gnueabihf" "/usr/lib/arm-linux-gnueabi"
+                "/usr/lib" "/usr/lib64"
+            )
+            find_library(FFMPEG_AVUTIL_LIBRARY NAMES avutil HINTS
+                "/opt/homebrew/lib" "/usr/local/lib"
+                "/usr/lib/x86_64-linux-gnu" "/usr/lib/aarch64-linux-gnu"
+                "/usr/lib/arm-linux-gnueabihf" "/usr/lib/arm-linux-gnueabi"
+                "/usr/lib" "/usr/lib64"
+            )
+            find_library(FFMPEG_SWRESAMPLE_LIBRARY NAMES swresample HINTS
+                "/opt/homebrew/lib" "/usr/local/lib"
+                "/usr/lib/x86_64-linux-gnu" "/usr/lib/aarch64-linux-gnu"
+                "/usr/lib/arm-linux-gnueabihf" "/usr/lib/arm-linux-gnueabi"
+                "/usr/lib" "/usr/lib64"
+            )
+
+            if(FFMPEG_INCLUDE_DIR AND FFMPEG_AVCODEC_LIBRARY AND FFMPEG_AVFORMAT_LIBRARY AND FFMPEG_AVUTIL_LIBRARY AND FFMPEG_SWRESAMPLE_LIBRARY)
+                message(STATUS "Found FFmpeg: ${FFMPEG_INCLUDE_DIR}")
+                add_library(ffmpeg INTERFACE IMPORTED)
+                set_target_properties(ffmpeg PROPERTIES
+                    INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+                    INTERFACE_LINK_LIBRARIES "${FFMPEG_AVCODEC_LIBRARY};${FFMPEG_AVFORMAT_LIBRARY};${FFMPEG_AVUTIL_LIBRARY};${FFMPEG_SWRESAMPLE_LIBRARY}"
+                )
+                set(FFMPEG_FOUND TRUE)
+            endif()
+        endif()
+    endif()
+
+    # Download the pinned upstream build when neither a prebuilt tree nor a
+    # system FFmpeg is available. Only Windows and Linux have upstream builds.
+    if(NOT FFMPEG_FOUND AND NOT EXISTS "${FFMPEG_PREBUILT_DIR}/include/libavcodec/avcodec.h")
+        if(WIN32)
+            if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+                set(FFMPEG_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-winarm64-lgpl-shared-9.1.zip")
+                set(FFMPEG_DIR "ffmpeg-n9.1-latest-winarm64-lgpl-shared-9.1")
+            else()
+                set(FFMPEG_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip")
+                set(FFMPEG_DIR "ffmpeg-n9.1-latest-win64-lgpl-shared-9.1")
+            endif()
+
+            message(STATUS "FFmpeg not found. Downloading pre-built binaries to ${FFMPEG_PREBUILT_DIR}...")
+            file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+            file(DOWNLOAD "${FFMPEG_URL}" "${CMAKE_BINARY_DIR}/_deps/ffmpeg.zip" STATUS DL_STATUS)
+            list(GET DL_STATUS 0 DL_ERR_CODE)
+
+            if(DL_ERR_CODE EQUAL 0)
+                execute_process(
+                    COMMAND ${CMAKE_COMMAND} -E tar xf "${CMAKE_BINARY_DIR}/_deps/ffmpeg.zip"
+                    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/_deps"
+                )
+                file(RENAME "${CMAKE_BINARY_DIR}/_deps/${FFMPEG_DIR}" "${FFMPEG_PREBUILT_DIR}")
+            else()
+                message(FATAL_ERROR "Failed to download FFmpeg from ${FFMPEG_URL}")
+            endif()
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            if(NOT COSYVOICE_LIBC_IS_GLIBC)
+                message(FATAL_ERROR
+                    "The upstream Linux FFmpeg build (BtbN) is built against glibc "
+                    "and cannot be used on this libc (musl/uClibc/bionic). Install "
+                    "the distro FFmpeg development package (e.g. `apk add ffmpeg-dev`), "
+                    "point -DFFMPEG_PREBUILT_DIR at a build for this libc, or use "
+                    "-DCOSYVOICE_AUDIO_BACKEND=MINIAUDIO.")
+            endif()
+            if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+                set(_FFMPEG_ARCH "linuxarm64")
+            else()
+                set(_FFMPEG_ARCH "linux64")
+            endif()
+            set(FFMPEG_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-${_FFMPEG_ARCH}-lgpl-shared-9.1.tar.xz")
+            set(FFMPEG_DIR "ffmpeg-n9.1-latest-${_FFMPEG_ARCH}-lgpl-shared-9.1")
+
+            message(STATUS "FFmpeg not found. Downloading pre-built binaries to ${FFMPEG_PREBUILT_DIR}...")
+            file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+            file(DOWNLOAD "${FFMPEG_URL}" "${CMAKE_BINARY_DIR}/_deps/ffmpeg.tar.xz" STATUS DL_STATUS TLS_VERIFY ON)
+            list(GET DL_STATUS 0 DL_ERR_CODE)
+
+            if(DL_ERR_CODE EQUAL 0)
+                execute_process(
+                    COMMAND ${CMAKE_COMMAND} -E tar xf "${CMAKE_BINARY_DIR}/_deps/ffmpeg.tar.xz"
+                    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/_deps"
+                )
+                if(NOT EXISTS "${CMAKE_BINARY_DIR}/_deps/${FFMPEG_DIR}")
+                    message(FATAL_ERROR
+                        "FFmpeg archive extracted, but ${FFMPEG_DIR} is missing; "
+                        "the BtbN layout changed")
+                endif()
+                file(RENAME "${CMAKE_BINARY_DIR}/_deps/${FFMPEG_DIR}" "${FFMPEG_PREBUILT_DIR}")
+            else()
+                message(FATAL_ERROR "Failed to download FFmpeg from ${FFMPEG_URL}")
+            endif()
+        elseif(ANDROID)
+            message(FATAL_ERROR
+                "FFmpeg is not available for Android cross builds: the Linux "
+                "download targets glibc and cannot be used. Provide an "
+                "NDK-compatible FFmpeg via -DFFMPEG_PREBUILT_DIR=<prefix>, or "
+                "configure with -DCOSYVOICE_AUDIO_BACKEND=MINIAUDIO.")
+        else()
+            message(FATAL_ERROR
+                "FFmpeg not found. Install the FFmpeg development package "
+                "(Homebrew ffmpeg on macOS, libavcodec-dev on Linux), or set "
+                "FFMPEG_PREBUILT_DIR to a prebuilt FFmpeg tree.")
+        endif()
+    endif()
+
+    if(NOT FFMPEG_FOUND AND EXISTS "${FFMPEG_PREBUILT_DIR}/include/libavcodec/avcodec.h")
         message(STATUS "Using FFmpeg from ${FFMPEG_PREBUILT_DIR}")
         add_library(ffmpeg INTERFACE IMPORTED)
 
         if(WIN32)
-            file(GLOB FFMPEG_DLLS "${FFMPEG_PREBUILT_DIR}/bin/*.dll")
-            list(LENGTH FFMPEG_DLLS _ffmpeg_dlls_len)
+            # Only the four modules the frontend links are runtime
+            # dependencies. The BtbN tree also ships avdevice/avfilter/
+            # postproc/swscale, which nothing here imports: copying them into
+            # bin would leave dead weight there (and the packaging step used to
+            # record all of them as "linked, not bundled").
+            file(GLOB FFMPEG_RUNTIME_SHARED_LIBS
+                "${FFMPEG_PREBUILT_DIR}/bin/avcodec-*.dll"
+                "${FFMPEG_PREBUILT_DIR}/bin/avformat-*.dll"
+                "${FFMPEG_PREBUILT_DIR}/bin/avutil-*.dll"
+                "${FFMPEG_PREBUILT_DIR}/bin/swresample-*.dll"
+            )
+            list(LENGTH FFMPEG_RUNTIME_SHARED_LIBS _ffmpeg_dlls_len)
             if(_ffmpeg_dlls_len EQUAL 0)
                 message(FATAL_ERROR "FFmpeg DLLs not found in ${FFMPEG_PREBUILT_DIR}/bin")
             endif()
-            set(FFMPEG_RUNTIME_SHARED_LIBS ${FFMPEG_DLLS})
 
             set_target_properties(ffmpeg PROPERTIES
                 INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_PREBUILT_DIR}/include"
@@ -601,102 +879,9 @@ if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
             )
         endif()
         set(FFMPEG_FOUND TRUE)
-    elseif(WIN32)
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
-            set(FFMPEG_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-winarm64-lgpl-shared-9.1.zip")
-            set(FFMPEG_DIR "ffmpeg-n9.1-latest-winarm64-lgpl-shared-9.1")
-        else()
-            set(FFMPEG_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip")
-            set(FFMPEG_DIR "ffmpeg-n9.1-latest-win64-lgpl-shared-9.1")
-        endif()
+    endif()
 
-        message(STATUS "FFmpeg not found. Downloading pre-built binaries to ${FFMPEG_PREBUILT_DIR}...")
-        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
-        file(DOWNLOAD "${FFMPEG_URL}" "${CMAKE_BINARY_DIR}/_deps/ffmpeg.zip" STATUS DL_STATUS)
-        list(GET DL_STATUS 0 DL_ERR_CODE)
-
-        if(DL_ERR_CODE EQUAL 0)
-            execute_process(
-                COMMAND ${CMAKE_COMMAND} -E tar xf "${CMAKE_BINARY_DIR}/_deps/ffmpeg.zip"
-                WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/_deps"
-            )
-            file(RENAME "${CMAKE_BINARY_DIR}/_deps/${FFMPEG_DIR}" "${FFMPEG_PREBUILT_DIR}")
-        else()
-            message(FATAL_ERROR "Failed to download FFmpeg from ${FFMPEG_URL}")
-        endif()
-
-        if(EXISTS "${FFMPEG_PREBUILT_DIR}/include/libavcodec/avcodec.h")
-            message(STATUS "Using FFmpeg from ${FFMPEG_PREBUILT_DIR}")
-            add_library(ffmpeg INTERFACE IMPORTED)
-
-            file(GLOB FFMPEG_DLLS "${FFMPEG_PREBUILT_DIR}/bin/*.dll")
-            list(LENGTH FFMPEG_DLLS _ffmpeg_dlls_len)
-            if(_ffmpeg_dlls_len EQUAL 0)
-                message(FATAL_ERROR "FFmpeg DLLs not found in ${FFMPEG_PREBUILT_DIR}/bin")
-            endif()
-            set(FFMPEG_RUNTIME_SHARED_LIBS ${FFMPEG_DLLS})
-
-            set_target_properties(ffmpeg PROPERTIES
-                INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_PREBUILT_DIR}/include"
-                INTERFACE_LINK_LIBRARIES
-                    "${FFMPEG_PREBUILT_DIR}/lib/avcodec.lib;${FFMPEG_PREBUILT_DIR}/lib/avformat.lib;${FFMPEG_PREBUILT_DIR}/lib/avutil.lib;${FFMPEG_PREBUILT_DIR}/lib/swresample.lib"
-            )
-            set(FFMPEG_FOUND TRUE)
-        else()
-            message(FATAL_ERROR "FFmpeg not found in ${FFMPEG_PREBUILT_DIR}.")
-        endif()
-    else()
-        find_package(PkgConfig QUIET)
-        if(PkgConfig_FOUND)
-            pkg_check_modules(FFMPEG_PC QUIET IMPORTED_TARGET libavcodec libavformat libavutil libswresample)
-        endif()
-
-        if(FFMPEG_PC_FOUND)
-            add_library(ffmpeg INTERFACE IMPORTED)
-            target_link_libraries(ffmpeg INTERFACE PkgConfig::FFMPEG_PC)
-            set(FFMPEG_FOUND TRUE)
-        else()
-            find_path(FFMPEG_INCLUDE_DIR NAMES libavcodec/avcodec.h HINTS
-                "/opt/homebrew/include" "/usr/local/include"
-                "/usr/include/x86_64-linux-gnu" "/usr/include/aarch64-linux-gnu"
-                "/usr/include/arm-linux-gnueabihf" "/usr/include/arm-linux-gnueabi"
-                "/usr/include"
-            )
-            find_library(FFMPEG_AVCODEC_LIBRARY NAMES avcodec HINTS
-                "/opt/homebrew/lib" "/usr/local/lib"
-                "/usr/lib/x86_64-linux-gnu" "/usr/lib/aarch64-linux-gnu"
-                "/usr/lib/arm-linux-gnueabihf" "/usr/lib/arm-linux-gnueabi"
-                "/usr/lib" "/usr/lib64"
-            )
-            find_library(FFMPEG_AVFORMAT_LIBRARY NAMES avformat HINTS
-                "/opt/homebrew/lib" "/usr/local/lib"
-                "/usr/lib/x86_64-linux-gnu" "/usr/lib/aarch64-linux-gnu"
-                "/usr/lib/arm-linux-gnueabihf" "/usr/lib/arm-linux-gnueabi"
-                "/usr/lib" "/usr/lib64"
-            )
-            find_library(FFMPEG_AVUTIL_LIBRARY NAMES avutil HINTS
-                "/opt/homebrew/lib" "/usr/local/lib"
-                "/usr/lib/x86_64-linux-gnu" "/usr/lib/aarch64-linux-gnu"
-                "/usr/lib/arm-linux-gnueabihf" "/usr/lib/arm-linux-gnueabi"
-                "/usr/lib" "/usr/lib64"
-            )
-            find_library(FFMPEG_SWRESAMPLE_LIBRARY NAMES swresample HINTS
-                "/opt/homebrew/lib" "/usr/local/lib"
-                "/usr/lib/x86_64-linux-gnu" "/usr/lib/aarch64-linux-gnu"
-                "/usr/lib/arm-linux-gnueabihf" "/usr/lib/arm-linux-gnueabi"
-                "/usr/lib" "/usr/lib64"
-            )
-
-            if(FFMPEG_INCLUDE_DIR AND FFMPEG_AVCODEC_LIBRARY AND FFMPEG_AVFORMAT_LIBRARY AND FFMPEG_AVUTIL_LIBRARY AND FFMPEG_SWRESAMPLE_LIBRARY)
-                add_library(ffmpeg INTERFACE IMPORTED)
-                set_target_properties(ffmpeg PROPERTIES
-                    INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
-                    INTERFACE_LINK_LIBRARIES "${FFMPEG_AVCODEC_LIBRARY};${FFMPEG_AVFORMAT_LIBRARY};${FFMPEG_AVUTIL_LIBRARY};${FFMPEG_SWRESAMPLE_LIBRARY}"
-                )
-                set(FFMPEG_FOUND TRUE)
-            else()
-                message(FATAL_ERROR "FFmpeg not found. On Linux/macOS, install ffmpeg development packages, install pkg-config, or set FFMPEG_PREBUILT_DIR to a prebuilt FFmpeg tree.")
-            endif()
-        endif()
+    if(NOT FFMPEG_FOUND)
+        message(FATAL_ERROR "FFmpeg not found. Install the FFmpeg development package (libavcodec-dev on Linux, ffmpeg via Homebrew on macOS), or set FFMPEG_PREBUILT_DIR to a prebuilt FFmpeg tree.")
     endif()
 endif()
