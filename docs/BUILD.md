@@ -137,7 +137,7 @@ The top-level CMake project resolves dependencies in this order:
 
 - **PCRE2**: Built from `vendor/pcre2` as static libraries (`pcre2-8`, `pcre2-16`).
 - **GGML**: Uses `GGML_SOURCE_DIR` (default: `vendor/ggml`). If missing, CMake clones `https://github.com/ggml-org/ggml.git` automatically.
-- **ICU** (used by text normalization unless disabled with `COSYVOICE_NO_ICU`): Resolution order: `ICU_PREBUILT_DIR` → `find_package(ICU)` → Windows auto-download → system ICU on Linux/macOS.
+- **ICU** (used by text normalization unless disabled with `COSYVOICE_NO_ICU`): Resolution order: `ICU_PREBUILT_DIR` → `find_package(ICU)` (system ICU) → upstream release build selected by `COSYVOICE_ICU_VERSION` (default `79.1`), downloaded on Windows and glibc Linux x86_64. The release workflow removes the runner's `libicu-dev`, so the download branch is the one that ships: the distro soname follows the Ubuntu release (24.04 ships `libicuuc.so.74`, 26.04 ships `.78`). The Linux download is glibc-only and needs glibc >= 2.39 (it is the Ubuntu 24.04 build), so musl/uClibc/bionic systems (Alpine, Termux) and older glibc get an error instead — install the distro ICU. Upstream has no Linux arm64 binary — use the system ICU or build ICU from source there, see [Linux release builds](#linux-release-builds). Android has no download: provide an NDK-compatible tree via `ICU_PREBUILT_DIR` or configure with `-DCOSYVOICE_NO_ICU=ON`.
 - **ONNX Runtime** (used by the frontend unless disabled with `COSYVOICE_NO_FRONTEND`): Resolution order: `ORT_PREBUILT_DIR` → `find_package(onnxruntime)` → auto-download. Auto-download uses the highest `vX.Y.Z` release tag; set `COSYVOICE_ORT_VERSION` to pin a version.
 
 On Windows, prebuilt dependency DLLs are copied next to built executables.
@@ -209,8 +209,8 @@ If you build with FFmpeg support, the public audio API keeps the same function n
 
 FFmpeg usage notes:
 
-- On Windows the build scripts download prebuilt FFmpeg (BtbN builds) by default when `FFMPEG_PREBUILT_DIR` is not provided.
-- On Linux/macOS the system-provided FFmpeg (homebrew/apt) will be used when available; otherwise point `FFMPEG_PREBUILT_DIR` to your prebuilt location.
+- Resolution order: `FFMPEG_PREBUILT_DIR` → system FFmpeg (`pkg-config`, then headers/libraries) → BtbN prebuilt 9.1 download on Windows and glibc Linux. The download keeps the linked sonames (`avcodec-63.dll` / `libavcodec.so.63`) independent of what the build host ships; it is glibc-only, so musl/uClibc/bionic systems get an error instead. On macOS the Homebrew FFmpeg is used.
+- Android has no FFmpeg download: point `FFMPEG_PREBUILT_DIR` at an NDK-compatible build or use the `MINIAUDIO` backend.
 - The API surface includes `wav`, `mp3`, `aac`, `flac`, `m4a`, and `opus`, but the usable subset depends on the linked FFmpeg build. The library probes available encoders at runtime and exposes the supported set via the API and CLI/server help messages.
 - `m4a` is a non-standard convenience extension here. OpenAI Speech does not define it; use `response_format` only if your client/server understands this project-specific extension.
 - If a requested format is not supported at runtime, the server/CLI will instruct you to use `wav` or `pcm` instead.
@@ -219,6 +219,24 @@ FFmpeg usage notes:
 License reminder:
 
 - The repository code is MIT. FFmpeg prebuilt binaries may be LGPL or GPL depending on build options. Using a GPL-enabled FFmpeg build may impose GPL obligations on your redistributed binaries. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#ffmpeg-optional-audio-backend).
+
+## Linux release builds
+
+The published Linux artifacts are built on Ubuntu 24.04 with Clang 20 (Clang 19+ is the floor for the server's C23 `#embed`; 24.04's own repository carries clang-20), which pins their glibc floor at 2.39. Two details differ from a plain distro build:
+
+- **FFmpeg and ICU do not come from apt.** `cmake/Dependencies.cmake` downloads FFmpeg 9.1 (BtbN, LGPL shared) and the upstream ICU release selected by `COSYVOICE_ICU_VERSION` into `<build>/_deps`, so the linked sonames are the same regardless of the Ubuntu release. The workflow also removes the runner's `libicu-dev` before configuring, which is what forces the ICU download branch (the system-first probe would otherwise select Ubuntu 24.04's ICU 74.2). ICU is bundled into the `icu=ON` artifacts, FFmpeg is not — `DEPENDENCIES.txt` inside each archive says which is which. The archives are glibc-only (floor 2.39): musl systems such as Alpine and Termux cannot run them and must build from source with the distro ICU/FFmpeg plus a musl ONNX Runtime (or `-DCOSYVOICE_NO_FRONTEND=ON`).
+- **arm64 builds ICU from source.** Upstream ships Linux ICU binaries only for x86_64, so `ubuntu-24.04-arm` builds the same release natively:
+
+```bash
+ICU_VERSION=79.1   # same value as the workflow's icu_version input
+curl -fsSLO "https://github.com/unicode-org/icu/releases/download/release-${ICU_VERSION}/icu4c-${ICU_VERSION}-sources.tgz"
+tar xzf "icu4c-${ICU_VERSION}-sources.tgz"
+cd icu/source
+./configure --prefix="$PWD/../../icu-install" --disable-tests --disable-samples \
+            --disable-extras --with-data-packaging=library
+make -j"$(nproc)" && make install
+cmake -B build -DICU_PREBUILT_DIR="$PWD/../../icu-install"
+```
 
 ## Troubleshooting
 

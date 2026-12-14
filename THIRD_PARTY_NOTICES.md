@@ -3,6 +3,15 @@
 This project includes bundled third-party components under `vendor/` and also
 contains code adapted/referenced from external open-source projects.
 
+Release archives redistribute prebuilt third-party binaries and statically
+linked vendor code. Every archive therefore ships the repository `LICENSE`,
+this file, and a `licenses/` directory with the full license texts of the
+redistributed binaries (ONNX Runtime; ICU in the `icu=ON` Linux/Windows
+variants) and of the statically linked vendor libraries that carry standalone
+license files (`cpp-httplib`, PCRE2). The header-only vendors (miniaudio,
+nlohmann/json, SIMDe) embed their license text inside the vendored header
+itself, as noted in their sections below.
+
 ## GGML
 
 - Upstream: https://github.com/ggml-org/ggml
@@ -38,7 +47,9 @@ contains code adapted/referenced from external open-source projects.
   `ORT_PREBUILT_DIR`.
 - License: MIT
 - License text location: `LICENSE` in the released ONNX Runtime package
-  (also at https://github.com/microsoft/onnxruntime/blob/main/LICENSE)
+  (also at https://github.com/microsoft/onnxruntime/blob/main/LICENSE);
+  release archives bundle it, together with upstream's
+  `ThirdPartyNotices.txt`, under `licenses/onnxruntime/`.
 
 ## ICU (International Components for Unicode)
 
@@ -46,6 +57,17 @@ contains code adapted/referenced from external open-source projects.
 - Usage in this project: optional text normalization frontend; prebuilt
   binaries are fetched into `<build>/_deps/icu` or supplied via
   `ICU_PREBUILT_DIR`. Disable with `-DCOSYVOICE_NO_ICU=ON`.
+- Sourcing: resolution order is `ICU_PREBUILT_DIR` → `find_package(ICU)` (system
+  ICU) → upstream download. Release builds remove the runner's `libicu-dev` so
+  the download branch runs: Windows downloads the upstream MSVC build, Linux
+  downloads the upstream `Ubuntu24.04-x64` build (arm64 Linux builds the same
+  release from source), macOS uses Homebrew `icu4c`. The release version is
+  recorded in each archive's `DEPENDENCIES.txt`.
+- Redistribution: the `icu=ON` release artifacts for Linux and Windows bundle
+  the ICU runtime libraries (`libicu{uc,i18n,data}.so.<major>` /
+  `icu{uc,in,dt}<major>.dll`)
+  unmodified, with the upstream license text shipped under `licenses/icu/LICENSE`
+  inside the archive.
 - License: Unicode License v3 (permissive, MIT-style)
 - License text location: https://www.unicode.org/license.txt
 
@@ -70,7 +92,8 @@ contains code adapted/referenced from external open-source projects.
 - Upstream: https://github.com/PCRE2Project/pcre2
 - Local path: `vendor/pcre2`
 - License: BSD-3-Clause WITH PCRE2-exception
-- License text location: `vendor/pcre2/LICENCE.md`
+- License text location: `vendor/pcre2/LICENCE.md`; release archives ship it
+  under `licenses/pcre2/LICENCE.md`.
 
 ### Note on PCRE2 JIT / SLJIT
 
@@ -95,7 +118,9 @@ license file is retained and distributed.
 - Upstream: https://github.com/yhirose/cpp-httplib
 - Local path: `vendor/cpp-httplib`
 - License: MIT
-- License text location: header comment in `vendor/cpp-httplib/httplib.h`
+- License text location: `vendor/cpp-httplib/LICENSE` (also in the header
+  comment of `vendor/cpp-httplib/httplib.h`); release archives ship the
+  former under `licenses/cpp-httplib/LICENSE`.
 
 ## nlohmann/json
 
@@ -121,11 +146,15 @@ license file is retained and distributed.
 - Usage in this project: optional audio backend (`COSYVOICE_AUDIO_BACKEND=FFMPEG`) for
   multi-format audio encoding/decoding. FFmpeg is not part of this repository; it is
   linked dynamically, and the build installs its shared libraries next to the binaries.
-- How it is obtained: on Windows, when no usable FFmpeg is found in
-  `FFMPEG_PREBUILT_DIR`, the build downloads a BtbN prebuilt package from
-  https://github.com/BtbN/FFmpeg-Builds/releases (win64 or winarm64,
-  `ffmpeg-n9.1-latest-*-lgpl-shared-9.1.zip`). On other platforms FFmpeg is located via
-  `FFMPEG_PREBUILT_DIR` or the system library search path.
+- How it is obtained: resolution order is `FFMPEG_PREBUILT_DIR` → system FFmpeg
+  (`pkg-config`, then headers/libraries) → BtbN prebuilt download. On Windows and
+  Linux that download comes from
+  https://github.com/BtbN/FFmpeg-Builds/releases (`win64`/`winarm64`,
+  `ffmpeg-n9.1-latest-*-lgpl-shared-9.1.zip`; `linux64`/`linuxarm64`,
+  `ffmpeg-n9.1-latest-*-lgpl-shared-9.1.tar.xz`), so the linked sonames do not
+  follow the build host. On macOS FFmpeg is located via Homebrew.
+- Redistribution: the release artifacts do **not** bundle FFmpeg on any platform; the
+  archive's `DEPENDENCIES.txt` names the four libraries to copy next to the executables.
 - License: the default BtbN package is LGPL-2.1-or-later and contains no GPL-only
   components. A GPL-enabled FFmpeg is only involved if you build or supply one yourself
   (see below).

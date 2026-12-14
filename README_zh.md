@@ -75,9 +75,9 @@
 
 自检方法：运行 `cosyvoice-cli --list-backends`，它会列出实际从该目录加载到的后端，打印出的名字正是 `--backend` 接受的值。如果列表为空、或缺少你要用的 GPU 后端，说明 GGML 库没放对位置或版本太老。
 
-> **系统库：** `icu=ON` 与 `audio=FFMPEG` 变体会动态链接 `libicuuc`/`libicui18n` 与 `libav*`/`libswresample`，这些库已从发布包中剥离——请自行安装（或直接放到可执行文件旁）。`no_icu` 与 `miniaudio` 变体除 GGML 外无其他依赖。每个压缩包内含一个 `DEPENDENCIES.txt`，记录该次构建实际链接的库名与版本（以及 glibc/libstdc++/macOS 底线），直接查它即可，不必猜测。
+> **系统库：** `audio=FFMPEG` 变体会动态链接 `libav*`/`libswresample`，这些库**不**在发布包内——请从 [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases/tag/latest) 下载匹配的 FFmpeg 9.1 LGPL 共享版，把四个库放到可执行文件旁（具体文件名见 `DEPENDENCIES.txt`）。ICU 在 Linux 与 Windows 的 `icu=ON` 变体中已捆绑；macOS 上请安装 Homebrew 的 `icu4c`。`no_icu` 变体除 GGML 外无其他依赖。每个压缩包内含一个 `DEPENDENCIES.txt`，记录该次构建实际链接的库名与版本（以及 glibc/libstdc++/macOS 底线），直接查它即可，不必猜测。
 
-> **预编译包：** 发布二进制在 Ubuntu 26.04 上构建，macOS 包使用 macOS 26 SDK 构建，因此会继承对应构建环境的运行时底线（glibc、ICU/FFmpeg、macOS 版本）。每个制品的具体依赖见其压缩包内的 `DEPENDENCIES.txt`（release notes 中有摘要）。这些限制仅针对预编译制品；从源码构建不受其约束（见[从源码构建](#从源码构建)），但 macOS 上若使用更老的部署目标，仍需提供针对该目标构建的 ONNX Runtime（`COSYVOICE_ORT_VERSION` / `ORT_PREBUILT_DIR`）。
+> **预编译包：** Linux 制品在 Ubuntu 24.04 上用 Clang 20 构建（glibc 2.39 底线，仅支持 glibc；Alpine 等 musl 系统需从源码构建），macOS 包使用 macOS 26 SDK、部署目标 14.0。FFmpeg 从不捆绑（9.1，LGPL 共享版，来自 BtbN），ICU 在 Linux 与 Windows 上捆绑（版本记录在 `DEPENDENCIES.txt`）、macOS 上取自 Homebrew。每个制品的具体依赖见其压缩包内的 `DEPENDENCIES.txt`（release notes 中有摘要）。这些限制仅针对预编译制品；从源码构建不受其约束（见[从源码构建](#从源码构建)），但 macOS 上若使用更老的部署目标，仍需提供针对该目标构建的 ONNX Runtime（`COSYVOICE_ORT_VERSION` / `ORT_PREBUILT_DIR`）。
 
 > **GGML 版本要求：** 请使用带有 **GGML 1.x** 的 `llama.cpp` release（GGML v1.0.0，2026-11-13 起）。GGML 1.0 剪除了废弃的公开 API，并把库 SONAME 升到 1（`libggml.so.1` / `libggml.1.dylib`），因此 0.x 的库与本构建不兼容：Linux/macOS 上因 SONAME 不匹配而加载失败；Windows 上虽能加载，但算子分派错误（GGML 1.0 移除了旧的 op 枚举项，剩余算子数值整体偏移），会崩溃或产生错误输出。这也覆盖了此前 macOS Metal 的要求——`GGML_OP_PAD` 内核需支持 beg（左侧）填充，上游已在 [ggml-org/llama.cpp#29561](https://github.com/ggml-org/llama.cpp/pull/29561) 加入，所有 1.x 构建均包含。
 
