@@ -55,7 +55,7 @@ Headers, include via `"tool_common.h"` (or `"tool_common_cosyvoice.h"` for the c
 
 ## UTF-8 rules for tool code
 
-- Save every file that contains non-ASCII characters as UTF-8 with a BOM; pure-ASCII files may omit it.
+- Save every file that MSVC parses (C/C++ sources, headers, `.rc`) as UTF-8 with a BOM when it contains non-ASCII characters; do not add a BOM to files MSVC never parses (CMake, Markdown, YAML). Pure-ASCII files may omit the BOM.
 - Treat every `char*`/`std::string` you receive from `tool_entry` (or a cosyvoice API) as UTF-8. Do not convert with the ANSI codepage.
 - Read interactive console input with `read_line_utf8()` (`tool_common.h`), not `std::getline(std::cin, ...)` directly:
   - **Windows**: reads UTF-16 via `ReadConsoleW` and converts to UTF-8; falls back to `std::getline` when stdin is redirected (redirected input is treated as UTF-8 bytes).

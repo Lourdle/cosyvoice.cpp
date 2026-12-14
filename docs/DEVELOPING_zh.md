@@ -55,7 +55,7 @@ target_include_directories(my-tool PRIVATE ../include)
 
 ## 工具代码的 UTF-8 规则
 
-- 任何包含非 ASCII 字符的文件都必须保存为带 BOM 的 UTF-8；纯 ASCII 文件可加可不加。
+- MSVC 会解析的文件（C/C++ 源码、头文件、`.rc`）在包含非 ASCII 字符时必须保存为带 BOM 的 UTF-8；MSVC 不解析的文件（CMake、Markdown、YAML）不要加 BOM。纯 ASCII 文件可加可不加。
 - 把从 `tool_entry`（或某个 cosyvoice API）收到的每个 `char*`/`std::string` 都当作 UTF-8。不要用 ANSI 代码页做任何转换。
 - 交互式控制台输入使用 `read_line_utf8()`（`tool_common.h`），不要直接 `std::getline(std::cin, ...)`：
   - **Windows**：通过 `ReadConsoleW` 读取 UTF-16 并转换为 UTF-8；stdin 被重定向时回退到 `std::getline`（重定向输入按 UTF-8 字节处理）。
