@@ -7,10 +7,11 @@ Release archives redistribute prebuilt third-party binaries and statically
 linked vendor code. Every archive therefore ships the repository `LICENSE`,
 this file, and a `licenses/` directory with the full license texts of the
 redistributed binaries (ONNX Runtime; ICU in the `icu=ON` Linux/Windows
-variants) and of the statically linked vendor libraries that carry standalone
-license files (`cpp-httplib`, PCRE2). The header-only vendors (miniaudio,
-nlohmann/json, SIMDe) embed their license text inside the vendored header
-itself, as noted in their sections below.
+variants) and of the statically linked or header-only code compiled into the
+binaries (`cpp-httplib`, PCRE2, nlohmann/json, KissFFT, the llama.cpp
+tokenizer, and sse_mathfun; ARM64 archives also ship SIMDe). Vendors whose
+license requires no attribution (miniaudio) are noted below but do not need a
+separate file.
 
 ## GGML
 
@@ -28,13 +29,20 @@ itself, as noted in their sections below.
   shallow local copy without the LICENSE file — if you redistribute, restore the
   full upstream tree (delete `vendor/ggml` and let CMake re-clone) and ship the
   MIT text with your binary.
+- Redistribution: release archives do **not** bundle GGML; the executables load
+  `libggml*` / `ggml*.dll` supplied by the user, and `DEPENDENCIES.txt` names
+  the libraries to install. If you bundle those libraries yourself, ship the
+  upstream MIT text alongside them.
 
 ## llama.cpp (tokenizer implementation reference)
 
 - Upstream: https://github.com/ggml-org/llama.cpp
 - Usage in this project: tokenizer implementation is adapted/modified from llama.cpp
-- Upstream copyright: Copyright (c) 2023-2026 The llama.cpp developers
+- Upstream copyright: Copyright (c) 2023-2026 The ggml authors
 - License: MIT
+- License text location: `LICENSE` in the upstream repository, copied into
+  `vendor/licenses/llama.cpp/`; release archives ship it as
+  `licenses/llama.cpp/LICENSE`.
 - Note: the runtime compute library (GGML) shipped alongside llama.cpp is
   listed in its own section above.
 
@@ -76,9 +84,12 @@ itself, as noted in their sections below.
 - Upstream: https://github.com/simd-everywhere/simde
 - Usage in this project: optional header-only dependency that emulates the
   SSE4.2+FMA3 SIMD tier on non-x86 ISAs (ARM64/NEON); auto-detected or
-  supplied via `SIMDE_INCLUDE_DIR`. x86 builds never use it.
+  supplied via `SIMDE_INCLUDE_DIR`. x86 builds never use it; the ARM64
+  release archives compile it in.
 - License: MIT
-- License text location: https://github.com/simd-everywhere/simde/blob/master/COPYING
+- License text location: `COPYING` in the SIMDe checkout; ARM64 release
+  archives ship it as `licenses/simde/COPYING` and record the resolved commit
+  in `DEPENDENCIES.txt`.
 
 ## miniaudio
 
@@ -98,8 +109,9 @@ itself, as noted in their sections below.
 ### Note on PCRE2 JIT / SLJIT
 
 PCRE2 documents that `deps/sljit` carries its own license when present.
-If your local PCRE2 source includes that directory, ensure the corresponding
-license file is retained and distributed.
+Release builds keep PCRE2's JIT disabled (`PCRE2_SUPPORT_JIT=OFF`), so
+`deps/sljit` is not compiled; if you enable JIT, retain and distribute the
+corresponding sljit license as well.
 
 ## KissFFT (FFT reference/adaptation)
 
@@ -111,7 +123,10 @@ license file is retained and distributed.
   this project.
 - Upstream copyright: Copyright (c) 2003-2010 Mark Borgerding
 - License: BSD-3-Clause
-- License text location: https://github.com/mborgerding/kissfft/blob/master/COPYING
+- License text location: `COPYING` and `LICENSES/BSD-3-Clause` in the
+  upstream repository, copied into `vendor/licenses/kissfft/`; release
+  archives ship both as `licenses/kissfft/COPYING` and
+  `licenses/kissfft/LICENSES/BSD-3-Clause`.
 
 ## cpp-httplib
 
@@ -126,8 +141,17 @@ license file is retained and distributed.
 
 - Upstream: https://github.com/nlohmann/json
 - Local path: `vendor/nlohmann`
-- License: MIT
-- License text location: header comment in `vendor/nlohmann/json.hpp`
+- License: MIT, plus the licenses of the code embedded in the amalgamated
+  `json.hpp`: the Abseil-derived `detail/meta/cpp_future.hpp` carries
+  Apache-2.0 code (Copyright 2018 The Abseil Authors), Hedley is CC0-1.0,
+  and the dtoa implementation is MIT (Copyright (c) 2009 Florian Loitsch).
+- License text location: the texts are stored next to the header in
+  `vendor/nlohmann/` (`LICENSE.MIT`, `LICENSE.dtoa`, `LICENSES/`); release
+  archives ship them as `licenses/nlohmann/LICENSE.MIT`,
+  `licenses/nlohmann/LICENSE.dtoa`,
+  `licenses/nlohmann/LICENSES/Apache-2.0.txt`, and
+  `licenses/nlohmann/LICENSES/CC0-1.0.txt`. The vendored `json.hpp` itself
+  only carries SPDX identifiers and copyright lines, not the full texts.
 
 ## sse_mathfun / AVX_mathfun (portable SIMD math reference)
 
@@ -138,7 +162,8 @@ license file is retained and distributed.
   AVX_mathfun.h; re-implemented in this project on top of portable SSE/AVX
   intrinsics (also usable via SIMDe on ARM64).
 - License: zlib
-- License text location: https://zlib.net/zlib_license.html
+- License text location: copied into `vendor/licenses/sse_mathfun/zlib.txt`;
+  release archives ship it as `licenses/sse_mathfun/zlib.txt`.
 
 ## FFmpeg (optional audio backend)
 

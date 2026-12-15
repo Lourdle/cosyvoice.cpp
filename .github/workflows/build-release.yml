@@ -65,7 +65,8 @@ jobs:
       # headers CMake silently falls back to scalar-only kernels (and the build
       # still succeeds), so every ARM64 job provisions SIMDe explicitly. Cloning
       # the tip of the default branch keeps all ARM64 artifacts on one SIMDe
-      # revision and avoids the dated release tags.
+      # revision and avoids the dated release tags; the resolved commit is
+      # recorded in DEPENDENCIES.txt.
       - name: Install SIMDe (ARM64)
         if: matrix.arch == 'arm64'
         shell: bash
@@ -73,6 +74,7 @@ jobs:
           git clone --depth=1 https://github.com/simd-everywhere/simde.git "$RUNNER_TEMP/simde"
           test -f "$RUNNER_TEMP/simde/simde/x86/sse4.2.h"
           echo "SIMDE_INCLUDE_DIR=$RUNNER_TEMP/simde" >> "$GITHUB_ENV"
+          echo "SIMDE_COMMIT=$(git -C "$RUNNER_TEMP/simde" rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
 
       # FFmpeg and ICU are not taken from the distro: the artifacts link the
       # upstream FFmpeg 9.1 (BtbN, LGPL shared) and ICU release builds selected
@@ -283,10 +285,13 @@ jobs:
                 "cmake: $cmakeVersion",
                 "vc-runtime: Microsoft Visual C++ 2015-2022 Redistributable",
                 "onnxruntime: $ortVersion (bundled: $($ortDlls -join ', '))",
-                "ggml: not bundled - copy the libggml* libraries and libomp.dll from a llama.cpp release built for GGML 1.x",
-                "notices: LICENSE, THIRD_PARTY_NOTICES.md and licenses/ ship inside this archive",
-                ""
+                "ggml: not bundled - copy the libggml* libraries and libomp.dll from a llama.cpp release built for GGML 1.x"
               )
+              if ($env:SIMDE_COMMIT) {
+                $deps += "simde: $env:SIMDE_COMMIT (header-only, statically compiled)"
+              }
+              $deps += "notices: LICENSE, THIRD_PARTY_NOTICES.md and licenses/ ship inside this archive"
+              $deps += ""
               if ($icuDlls.Count -gt 0) {
                 $deps += "icu: $icuVersion (bundled: $($icuDlls -join ', '))"
               } else {
@@ -305,11 +310,11 @@ jobs:
               # redistributes: the project's own license and notices, the
               # bundled ONNX Runtime binaries (every variant) and ICU
               # (icu=ON), plus the license files of the statically linked
-              # vendor libraries. The header-only vendors (miniaudio,
-              # nlohmann/json, SIMDe) embed their license text inside the
-              # vendored header itself; THIRD_PARTY_NOTICES.md records where
-              # each lives.
-              $licDirs = @("$distDir\licenses\onnxruntime", "$distDir\licenses\cpp-httplib", "$distDir\licenses\pcre2")
+              # vendor libraries. Header-only code is compiled into the
+              # binaries, so its license text must ship too: nlohmann/json,
+              # KissFFT, the llama.cpp tokenizer, sse_mathfun and -- on ARM64
+              # only -- SIMDe. THIRD_PARTY_NOTICES.md records each one.
+              $licDirs = @("$distDir\licenses\onnxruntime", "$distDir\licenses\cpp-httplib", "$distDir\licenses\pcre2", "$distDir\licenses\nlohmann\LICENSES")
               if ($i -eq "ON") { $licDirs += "$distDir\licenses\icu" }
               foreach ($d in $licDirs) { New-Item -ItemType Directory -Force $d | Out-Null }
               Copy-Item "LICENSE", "THIRD_PARTY_NOTICES.md" "$distDir\"
@@ -317,9 +322,34 @@ jobs:
               Copy-Item "$sharedDeps\onnxruntime\ThirdPartyNotices.txt" "$distDir\licenses\onnxruntime\"
               Copy-Item "vendor\cpp-httplib\LICENSE" "$distDir\licenses\cpp-httplib\"
               Copy-Item "vendor\pcre2\LICENCE.md" "$distDir\licenses\pcre2\"
+              # The nlohmann texts live next to json.hpp so they are refreshed
+              # together with the header; the adapted-code texts (KissFFT,
+              # llama.cpp tokenizer, sse_mathfun) live under vendor\licenses\.
+              Copy-Item "vendor\nlohmann\LICENSE.MIT", "vendor\nlohmann\LICENSE.dtoa" "$distDir\licenses\nlohmann\"
+              Copy-Item -Recurse "vendor\nlohmann\LICENSES\*" "$distDir\licenses\nlohmann\LICENSES\"
+              Copy-Item -Recurse "vendor\licenses\*" "$distDir\licenses\"
               if ($i -eq "ON") {
                 Copy-Item "$sharedDeps\icu\LICENSE" "$distDir\licenses\icu\"
               }
+              if ($env:SIMDE_INCLUDE_DIR) {
+                New-Item -ItemType Directory -Force "$distDir\licenses\simde" | Out-Null
+                Copy-Item "$env:SIMDE_INCLUDE_DIR\COPYING" "$distDir\licenses\simde\"
+              }
+              # Fail the build instead of publishing an archive that silently
+              # lost a required license text.
+              $licFiles = @(
+                "onnxruntime\LICENSE", "onnxruntime\ThirdPartyNotices.txt",
+                "cpp-httplib\LICENSE", "pcre2\LICENCE.md",
+                "nlohmann\LICENSE.MIT", "nlohmann\LICENSE.dtoa",
+                "nlohmann\LICENSES\Apache-2.0.txt", "nlohmann\LICENSES\CC0-1.0.txt",
+                "kissfft\COPYING", "kissfft\LICENSES\BSD-3-Clause",
+                "llama.cpp\LICENSE", "sse_mathfun\zlib.txt"
+              )
+              foreach ($f in $licFiles) {
+                if (-not (Test-Path "$distDir\licenses\$f")) { throw "missing licenses\$f" }
+              }
+              if ($env:SIMDE_INCLUDE_DIR -and -not (Test-Path "$distDir\licenses\simde\COPYING")) { throw "missing licenses\simde\COPYING" }
+              if ($i -eq "ON" -and -not (Test-Path "$distDir\licenses\icu\LICENSE")) { throw "missing licenses\icu\LICENSE" }
 
               # 7z (LZMA2) is ~44% smaller than the old Zip archive. The
               # runners ship 7-Zip; fall back to its default install paths
@@ -670,6 +700,9 @@ jobs:
                 echo "cmake: ${CMAKE_VER:-unknown}"
                 echo "onnxruntime: $ORT_VERSION (bundled: $( (cd "$DIST_DIR" && ls libonnxruntime*.so* libonnxruntime*.dylib 2>/dev/null | paste -sd ' ' - || true) ))"
                 echo "ggml: not bundled - copy the libggml* libraries from a llama.cpp release built for GGML 1.x"
+                if [ -n "${SIMDE_COMMIT:-}" ]; then
+                  echo "simde: $SIMDE_COMMIT (header-only, statically compiled)"
+                fi
                 echo "notices: LICENSE, THIRD_PARTY_NOTICES.md and licenses/ ship inside this archive"
                 echo
                 if [ "$OS_NAME" = "linux" ]; then
@@ -777,21 +810,48 @@ jobs:
               # redistributes: the project's own license and notices, the
               # bundled ONNX Runtime binaries (every variant) and ICU (Linux
               # icu=ON; macOS bundles neither ICU nor FFmpeg), plus the
-              # license files of the statically linked vendor libraries. The
-              # header-only vendors (miniaudio, nlohmann/json, SIMDe) embed
-              # their license text inside the vendored header; see
-              # THIRD_PARTY_NOTICES.md.
-              mkdir -p "$DIST_DIR/licenses/onnxruntime" "$DIST_DIR/licenses/cpp-httplib" "$DIST_DIR/licenses/pcre2"
+              # license files of the statically linked vendor libraries.
+              # Header-only code is compiled into the binaries, so its license
+              # text must ship too: nlohmann/json, KissFFT, the llama.cpp
+              # tokenizer, sse_mathfun and -- on ARM64 only -- SIMDe.
+              mkdir -p "$DIST_DIR/licenses/onnxruntime" "$DIST_DIR/licenses/cpp-httplib" "$DIST_DIR/licenses/pcre2" "$DIST_DIR/licenses/nlohmann/LICENSES"
               cp LICENSE THIRD_PARTY_NOTICES.md "$DIST_DIR/"
               cp "$SHARED_DEPS/onnxruntime/LICENSE" "$DIST_DIR/licenses/onnxruntime/"
               cp "$SHARED_DEPS/onnxruntime/ThirdPartyNotices.txt" "$DIST_DIR/licenses/onnxruntime/"
               cp vendor/cpp-httplib/LICENSE "$DIST_DIR/licenses/cpp-httplib/"
               cp vendor/pcre2/LICENCE.md "$DIST_DIR/licenses/pcre2/"
+              # The nlohmann texts live next to json.hpp so they are refreshed
+              # together with the header; the adapted-code texts (KissFFT,
+              # llama.cpp tokenizer, sse_mathfun) live under vendor/licenses/.
+              cp vendor/nlohmann/LICENSE.MIT vendor/nlohmann/LICENSE.dtoa "$DIST_DIR/licenses/nlohmann/"
+              cp -R vendor/nlohmann/LICENSES/* "$DIST_DIR/licenses/nlohmann/LICENSES/"
+              cp -R vendor/licenses/* "$DIST_DIR/licenses/"
+              if [ -n "${SIMDE_INCLUDE_DIR:-}" ]; then
+                mkdir -p "$DIST_DIR/licenses/simde"
+                cp "$SIMDE_INCLUDE_DIR/COPYING" "$DIST_DIR/licenses/simde/"
+              fi
               if [ "$i" == "ON" ] && [ "$OS_NAME" = "linux" ]; then
                 mkdir -p "$DIST_DIR/licenses/icu"
                 # Both acquisition routes install the license here: the x64
                 # prebuilt tarball and the arm64 source build.
                 cp "$SHARED_DEPS"/icu/share/icu/*/LICENSE "$DIST_DIR/licenses/icu/"
+              fi
+              # Fail the build instead of publishing an archive that silently
+              # lost a required license text.
+              for f in \
+                onnxruntime/LICENSE onnxruntime/ThirdPartyNotices.txt \
+                cpp-httplib/LICENSE pcre2/LICENCE.md \
+                nlohmann/LICENSE.MIT nlohmann/LICENSE.dtoa \
+                nlohmann/LICENSES/Apache-2.0.txt nlohmann/LICENSES/CC0-1.0.txt \
+                kissfft/COPYING kissfft/LICENSES/BSD-3-Clause \
+                llama.cpp/LICENSE sse_mathfun/zlib.txt; do
+                test -f "$DIST_DIR/licenses/$f" || { echo "::error::missing licenses/$f"; exit 1; }
+              done
+              if [ -n "${SIMDE_INCLUDE_DIR:-}" ]; then
+                test -f "$DIST_DIR/licenses/simde/COPYING" || { echo "::error::missing licenses/simde/COPYING"; exit 1; }
+              fi
+              if [ "$i" == "ON" ] && [ "$OS_NAME" = "linux" ]; then
+                test -f "$DIST_DIR/licenses/icu/LICENSE" || { echo "::error::missing licenses/icu/LICENSE"; exit 1; }
               fi
 
               # Both Unix platforms use .txz: xz compresses the bundled ICU
