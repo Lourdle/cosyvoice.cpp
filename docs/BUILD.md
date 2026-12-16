@@ -157,12 +157,14 @@ cmake -B build \
 You can also use the default prebuilt locations under your build directory:
 - `<build_dir>/_deps/icu`
 - `<build_dir>/_deps/onnxruntime`
+- `<build_dir>/_deps/ffmpeg`
 
 If you place files there with the expected layout, CMake will pick them up automatically (without extra `-D` flags).
 
 Expected markers/layout:
 - ICU: `include/unicode/utypes.h` (and platform libs/dlls under `lib*` / `bin*`)
 - ONNX Runtime: `include/onnxruntime_c_api.h` and runtime library files under `lib`
+- FFmpeg: `include/libavcodec/avcodec.h` plus the shared libraries under `lib` (`libav*.so` / `libav*.dylib`), or `bin/*.dll` with `lib/*.lib` on Windows
 
 ## SIMDe (SIMD Everywhere)
 
@@ -209,7 +211,7 @@ If you build with FFmpeg support, the public audio API keeps the same function n
 
 FFmpeg usage notes:
 
-- Resolution order: `FFMPEG_PREBUILT_DIR` → system FFmpeg (`pkg-config`, then headers/libraries) → BtbN prebuilt 9.1 download on Windows and glibc Linux. The download keeps the linked sonames (`avcodec-63.dll` / `libavcodec.so.63`) independent of what the build host ships; it is glibc-only, so musl/uClibc/bionic systems get an error instead. On macOS the Homebrew FFmpeg is used.
+- Resolution order: `FFMPEG_PREBUILT_DIR` → system FFmpeg (`pkg-config`, then headers/libraries) → pinned 9.1 prebuilt download. The download keeps the linked sonames (`avcodec-63.dll` / `libavcodec.so.63`, `@rpath/libavcodec.63.dylib`) independent of what the build host ships. On Windows and glibc Linux it is the BtbN build (glibc-only, so musl/uClibc/bionic systems get an error instead). On macOS it is the LGPLv3 shared build from `ispysoftware/agentdvr-ffmpeg-build` plus the matching `ffmpeg-9.1` release tarball for the public headers, because that archive is runtime-only; `libavutil/avconfig.h` is generated at configure time. That macOS build is Apple silicon only (as are the released artifacts): on an Intel Mac, or when building universal, supply your own FFmpeg 9.1 through `FFMPEG_PREBUILT_DIR` or switch to the `MINIAUDIO` backend. For the release artifacts, Homebrew's `ffmpeg` is never linked: the release workflow does not install it, so it remains the runtime fallback (it is a GPLv3 build; the release binaries resolve FFmpeg through `@rpath`, so a copied LGPL dylib set wins over it). A source build still probes system FFmpeg first, so pass `FFMPEG_PREBUILT_DIR` to force the LGPL download if Homebrew's `ffmpeg` is visible to `pkg-config`.
 - Android has no FFmpeg download: point `FFMPEG_PREBUILT_DIR` at an NDK-compatible build or use the `MINIAUDIO` backend.
 - The API surface includes `wav`, `mp3`, `aac`, `flac`, `m4a`, and `opus`, but the usable subset depends on the linked FFmpeg build. The library probes available encoders at runtime and exposes the supported set via the API and CLI/server help messages.
 - `m4a` is a non-standard convenience extension here. OpenAI Speech does not define it; use `response_format` only if your client/server understands this project-specific extension.

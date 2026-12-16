@@ -157,12 +157,14 @@ cmake -B build \
 也可以直接使用构建目录下的默认预编译依赖位置：
 - `<build_dir>/_deps/icu`
 - `<build_dir>/_deps/onnxruntime`
+- `<build_dir>/_deps/ffmpeg`
 
 只要按期望目录结构把文件放进去，CMake 会自动识别（不需要额外 `-D`）。
 
 期望的关键目录/文件：
 - ICU：`include/unicode/utypes.h`（以及 `lib*` / `bin*` 下的库和 DLL）
 - ONNX Runtime：`include/onnxruntime_c_api.h`（以及 `lib` 下的运行库文件）
+- FFmpeg：`include/libavcodec/avcodec.h`，以及 `lib` 下的共享库（`libav*.so` / `libav*.dylib`）；Windows 下为 `bin/*.dll` 与 `lib/*.lib`
 
 ## SIMDe（SIMD Everywhere）
 
@@ -209,7 +211,7 @@ cmake -B build -DCOSYVOICE_AUDIO_BACKEND=FFMPEG -DFFMPEG_PREBUILT_DIR=/path/to/f
 
 FFmpeg 使用要点：
 
-- 解析顺序：`FFMPEG_PREBUILT_DIR` → 系统 FFmpeg（先 `pkg-config`，再按头文件/库查找）→ Windows 与 glibc Linux 上下载 BtbN 预编译的 9.1。下载分支保证链接的 soname（`avcodec-63.dll` / `libavcodec.so.63`）不随构建机变化；它只适用于 glibc，musl/uClibc/bionic 会直接报错。macOS 使用 Homebrew 的 FFmpeg。
+- 解析顺序：`FFMPEG_PREBUILT_DIR` → 系统 FFmpeg（先 `pkg-config`，再按头文件/库查找）→ 固定版本的 9.1 预编译包下载。下载保证链接的 soname（`avcodec-63.dll` / `libavcodec.so.63`、`@rpath/libavcodec.63.dylib`）不随构建机变化。Windows 与 glibc Linux 使用 BtbN 构建（只适用于 glibc，musl/uClibc/bionic 会直接报错）。macOS 使用 `ispysoftware/agentdvr-ffmpeg-build` 的 LGPLv3 共享构建，并额外下载同一版本的 `ffmpeg-9.1` 发行源码包来提供公共头文件（该归档只含运行时库），`libavutil/avconfig.h` 在配置时生成。该 macOS 构建只支持 Apple silicon（发布产物同样如此）：Intel Mac 或 universal 构建请通过 `FFMPEG_PREBUILT_DIR` 自带 FFmpeg 9.1，或改用 `MINIAUDIO` 后端。发布流程不会链接 Homebrew 的 `ffmpeg`：它不会在配置前安装该包，因此它只作为运行期回退（它是 GPLv3 构建；发布二进制通过 `@rpath` 解析 FFmpeg，因此旁边放一套 LGPL dylib 会优先命中）。从源码构建仍会优先探测系统 FFmpeg；如果本机装有对 `pkg-config` 可见的 Homebrew `ffmpeg`，请设置 `FFMPEG_PREBUILT_DIR` 强制使用下载的 LGPL 构建。
 - Android 没有 FFmpeg 下载分支：请用 `FFMPEG_PREBUILT_DIR` 指向 NDK 兼容的构建，或改用 `MINIAUDIO` 后端。
 - API 层支持 `wav`、`mp3`、`aac`、`flac`、`m4a`、`opus`，但具体可用格式取决于当前链接的 FFmpeg 构建。库会在运行时探测可用编码器，并通过 API / CLI / server 帮助文本暴露支持集合。
 - `m4a` 是这里提供的非标准便捷扩展。OpenAI Speech 标准并没有定义 `m4a`，只在你的客户端/服务端理解这个扩展时使用。

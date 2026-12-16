@@ -169,20 +169,34 @@ corresponding sljit license as well.
 
 - Upstream: https://ffmpeg.org
 - Usage in this project: optional audio backend (`COSYVOICE_AUDIO_BACKEND=FFMPEG`) for
-  multi-format audio encoding/decoding. FFmpeg is not part of this repository; it is
-  linked dynamically, and the build installs its shared libraries next to the binaries.
+  multi-format audio encoding/decoding. FFmpeg is not part of this repository and is
+  never bundled: it is linked dynamically, and the archive's `DEPENDENCIES.txt` names
+  the shared libraries to place next to the executables.
 - How it is obtained: resolution order is `FFMPEG_PREBUILT_DIR` → system FFmpeg
-  (`pkg-config`, then headers/libraries) → BtbN prebuilt download. On Windows and
+  (`pkg-config`, then headers/libraries) → pinned prebuilt download. On Windows and
   Linux that download comes from
   https://github.com/BtbN/FFmpeg-Builds/releases (`win64`/`winarm64`,
   `ffmpeg-n9.1-latest-*-lgpl-shared-9.1.zip`; `linux64`/`linuxarm64`,
   `ffmpeg-n9.1-latest-*-lgpl-shared-9.1.tar.xz`), so the linked sonames do not
-  follow the build host. On macOS FFmpeg is located via Homebrew.
+  follow the build host. On macOS the same step downloads the LGPLv3 shared build
+  published by https://github.com/ispysoftware/agentdvr-ffmpeg-build
+  (`ffmpeg9.1-lgpl-macos-arm64-notarized.zip`; only arm64 is wired up), which is
+  configured without `--enable-gpl`, plus the matching `ffmpeg-9.1` release
+  tarball from https://ffmpeg.org/releases for the public headers (the AgentDVR
+  archive ships runtime libraries only; `libavutil/avconfig.h` is generated at
+  configure time). The release workflow does not install Homebrew's `ffmpeg`
+  formula (a `--enable-gpl --enable-version3` build), so the release artifacts
+  never link it; it only serves as the runtime fallback. A source build that
+  leaves a system FFmpeg visible to `pkg-config` still links that build unless
+  `FFMPEG_PREBUILT_DIR` is set.
 - Redistribution: the release artifacts do **not** bundle FFmpeg on any platform; the
   archive's `DEPENDENCIES.txt` names the four libraries to copy next to the executables.
-- License: the default BtbN package is LGPL-2.1-or-later and contains no GPL-only
-  components. A GPL-enabled FFmpeg is only involved if you build or supply one yourself
-  (see below).
+  On macOS the references are the major sonames (`@rpath/libavcodec.63.dylib` and the
+  other three), so a copy from that zip and a Homebrew install are interchangeable and a
+  9.x update that does not bump the soname keeps working.
+- License: the default builds are LGPL (BtbN: LGPL-2.1-or-later; the macOS AgentDVR
+  build: LGPLv3) and contain no GPL-only components. A GPL-enabled FFmpeg is only
+  involved if you build or supply one yourself (see below).
 
 ### Redistributing with the default LGPL build
 
