@@ -77,11 +77,15 @@ jobs:
           echo "SIMDE_COMMIT=$(git -C "$RUNNER_TEMP/simde" rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
 
       # FFmpeg and ICU are not taken from the distro: the artifacts link the
-      # upstream FFmpeg 9.1 (BtbN, LGPL shared) and ICU release builds selected
-      # by the icu_version input, so the linked sonames do not follow the Ubuntu
-      # release (24.04 ships libavcodec.so.60 / libicuuc.so.74, 26.04 ships
-      # .62 / .78). Both are fetched by cmake/Dependencies.cmake into
-      # $SHARED_DEPS.
+      # upstream FFmpeg 9.1 (BtbN LGPL shared on Windows/Linux, the LGPLv3
+      # build from ispysoftware/agentdvr-ffmpeg-build on macOS) and ICU release
+      # builds selected by the icu_version input, so the linked sonames do not
+      # follow the Ubuntu release (24.04 ships libavcodec.so.60 /
+      # libicuuc.so.74, 26.04 ships .62 / .78). cmake/Dependencies.cmake fetches
+      # all of them into $SHARED_DEPS; on macOS it also downloads the matching
+      # FFmpeg release for the public headers, because the AgentDVR archive is
+      # runtime-only. Homebrew's ffmpeg (GPLv3) is a runtime fallback for macOS
+      # users, never linked or installed by the jobs below.
       # Clang 20 comes from Ubuntu 24.04's own universe repo (the server's
       # C23 #embed needs Clang 19+; 24.04's default clang 18 is too old). The
       # glibc floor of the artifacts is the 24.04 one (2.39).
@@ -134,7 +138,10 @@ jobs:
         if: matrix.os_name == 'macos'
         run: |
           brew update
-          brew install pkg-config icu4c ffmpeg
+          # No `ffmpeg` here: the FFMPEG variant links the LGPL build that CMake
+          # downloads. Installing Homebrew's GPL build before configuring would
+          # make the pkg-config probe win and silently link it instead.
+          brew install pkg-config icu4c
           # icu4c is keg-only, so expose its pkgconfig/include dirs explicitly
           # (feeds -DICU_ROOT in the build step; also lets pkg-config find ICU)
           ICU_PREFIX=$(brew --prefix icu4c 2>/dev/null || brew --prefix icu4c@78)
@@ -450,12 +457,15 @@ jobs:
               if [ "$OS_NAME" = "macos" ]; then
                 CMAKE_ARGS+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0")
               fi
+              # cmake/Dependencies.cmake downloads the FFmpeg 9.1 tree into
+              # ${SHARED_DEPS}/ffmpeg when no system FFmpeg is present (BtbN on
+              # Windows/Linux, the AgentDVR LGPLv3 build plus the matching
+              # FFmpeg release headers on macOS). FFmpeg is never shipped. ICU
+              # is shipped inside the Linux icu=on variants (see the packaging
+              # step below).
+              CMAKE_ARGS+=("-DFFMPEG_PREBUILT_DIR=${SHARED_DEPS}/ffmpeg")
               if [ "$OS_NAME" = "linux" ]; then
-                # Acquired by cmake/Dependencies.cmake into these paths: FFmpeg
-                # 9.1 is linked but not shipped, ICU is shipped inside the
-                # icu=on variants (see the packaging step below).
-                CMAKE_ARGS+=("-DFFMPEG_PREBUILT_DIR=${SHARED_DEPS}/ffmpeg"
-                             "-DICU_PREBUILT_DIR=${SHARED_DEPS}/icu")
+                CMAKE_ARGS+=("-DICU_PREBUILT_DIR=${SHARED_DEPS}/icu")
               fi
               if [ -n "$ICU_ROOT_PATH" ]; then CMAKE_ARGS+=("-DICU_ROOT=$ICU_ROOT_PATH"); fi
               if [ -n "$SIMDE_INCLUDE_DIR" ]; then CMAKE_ARGS+=("-DSIMDE_INCLUDE_DIR=${SIMDE_INCLUDE_DIR}"); fi
@@ -470,7 +480,8 @@ jobs:
               #    literal CMAKE_BUILD_RPATH entry need not survive CMake, so hand
               #    the flag to the linker directly. SKIP_BUILD_RPATH keeps CMake
               #    from also baking the Homebrew/ONNX Runtime build directories
-              #    into LC_RPATH; only @loader_path remains.
+              #    into LC_RPATH; only @loader_path (plus the documented
+              #    Homebrew FFmpeg fallback for the FFMPEG variant) remains.
               #
               # Only Linux follows llama.cpp's dlopen backend layout (backends as
               # loadable libggml-cpu-<isa>.so modules); macOS keeps llama.cpp's
@@ -481,9 +492,18 @@ jobs:
               if [ "$OS_NAME" = "linux" ]; then
                 CMAKE_ARGS+=("-DGGML_BACKEND_DL=ON" "-DGGML_NATIVE=OFF" '-DCMAKE_BUILD_RPATH=$ORIGIN')
               else
+                # @loader_path first: a user who drops the LGPL libav*.dylib
+                # files from the FFmpeg archive next to the executables wins.
+                # Homebrew's ffmpeg (GPLv3, installed by the user) is the
+                # fallback; it lives under /opt/homebrew because the artifacts
+                # are arm64 only.
+                MACOS_RPATH="-Wl,-rpath,@loader_path"
+                if [ "$a" = "FFMPEG" ]; then
+                  MACOS_RPATH="$MACOS_RPATH -Wl,-rpath,/opt/homebrew/opt/ffmpeg/lib"
+                fi
                 CMAKE_ARGS+=("-DCMAKE_SKIP_BUILD_RPATH=ON"
-                             "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,@loader_path"
-                             "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-rpath,@loader_path")
+                             "-DCMAKE_EXE_LINKER_FLAGS=$MACOS_RPATH"
+                             "-DCMAKE_SHARED_LINKER_FLAGS=$MACOS_RPATH")
               fi
               
               if [ "$i" == "OFF" ]; then CMAKE_ARGS+=("-DCOSYVOICE_NO_ICU=ON"); else CMAKE_ARGS+=("-DCOSYVOICE_NO_ICU=OFF"); fi
@@ -502,6 +522,16 @@ jobs:
                 fi
                 if ! grep -q "U_ICU_VERSION \"${ICU_VERSION}\"" "${SHARED_DEPS}/icu/include/unicode/uvernum.h"; then
                   echo "::error::ICU in ${SHARED_DEPS}/icu is not the requested ${ICU_VERSION}"
+                  exit 1
+                fi
+              fi
+
+              # On macOS the release artifacts must link the LGPL FFmpeg tree
+              # that CMake downloads, not a system/Homebrew ffmpeg that a
+              # runner image might provide.
+              if [ "$OS_NAME" = "macos" ] && [ "$a" = "FFMPEG" ]; then
+                if [ ! -f "${SHARED_DEPS}/ffmpeg/include/libavcodec/avcodec.h" ] || [ ! -f "${SHARED_DEPS}/ffmpeg/lib/libavcodec.dylib" ]; then
+                  echo "::error::FFmpeg was not downloaded into ${SHARED_DEPS}/ffmpeg (system FFmpeg took precedence?)"
                   exit 1
                 fi
               fi
@@ -559,10 +589,11 @@ jobs:
               # every distro generation (libicuuc.so.74 on 24.04, .78 on 26.04),
               # so "install the matching ICU" is not something users can be
               # expected to get right. FFmpeg stays unbundled -- DEPENDENCIES.txt
-              # points at the BtbN tarball users copy the 4 libs from. macOS
-              # uses Homebrew for both. The copies happen after the deletes
-              # above, and carry the soname symlinks (libicuuc.so.<major> ->
-              # libicuuc.so.<major>.<minor>), which is what the loader resolves.
+              # points at the LGPL build users copy the 4 libs from (Homebrew's
+              # GPL build is the documented fallback). The copies happen after
+              # the deletes above, and carry the soname symlinks
+              # (libicuuc.so.<major> -> libicuuc.so.<major>.<minor>), which is
+              # what the loader resolves.
               if [ "$i" == "ON" ] && [ "$OS_NAME" = "linux" ]; then
                 ICU_LIB_DIR="${SHARED_DEPS}/icu/lib"
                 if ! ls "$ICU_LIB_DIR"/libicuuc.so.* >/dev/null 2>&1; then
@@ -626,8 +657,62 @@ jobs:
                   done
                 fi
               else
-                # CMAKE_SKIP_BUILD_RPATH must leave @loader_path as the only
-                # LC_RPATH (no Homebrew/ONNX Runtime build dirs), and the
+                # The LGPL FFmpeg build records the full version in its
+                # LC_ID_DYLIB (@rpath/libavcodec.63.24.100.dylib) while Homebrew
+                # records the major soname (/opt/homebrew/opt/ffmpeg/lib/
+                # libavcodec.63.dylib). Rewrite every FFmpeg load command to
+                # @rpath/<name>.<major>.dylib so the archive works with either
+                # runtime -- a dropped-in LGPL copy or the user's Homebrew
+                # build -- and survives 9.x updates that only bump the minor
+                # version. FFmpeg is never bundled, so only our own Mach-O
+                # images are touched; the downloaded dylibs stay pristine.
+                for f in "$DIST_DIR"/*; do
+                  [ -f "$f" ] && [ ! -L "$f" ] || continue
+                  file -b "$f" | grep -q 'Mach-O' || continue
+                  # Capture first: install_name_tool rewrites the file the
+                  # pipeline would otherwise still be reading.
+                  FFMPEG_LOADS=$(otool -L "$f" | awk 'NR > 1 { print $1 }' \
+                                 | grep -E 'lib(avcodec|avformat|avutil|swresample)\.[0-9]+(\.[0-9]+)*\.dylib$' || true)
+                  REWRITTEN=0
+                  while read -r LIB; do
+                    [ -n "$LIB" ] || continue
+                    BASE=${LIB##*/}
+                    NAME=${BASE%%.*}
+                    MAJOR=$(printf '%s' "$BASE" | cut -d. -f2)
+                    TARGET="@rpath/${NAME}.${MAJOR}.dylib"
+                    [ "$LIB" = "$TARGET" ] && continue
+                    install_name_tool -change "$LIB" "$TARGET" "$f"
+                    REWRITTEN=1
+                  done <<< "$FFMPEG_LOADS"
+                  if [ "$REWRITTEN" = "1" ]; then
+                    # install_name_tool invalidates the linker's ad-hoc
+                    # signature; arm64 refuses to start unsigned images.
+                    codesign --force --sign - "$f"
+                  fi
+                done
+
+                # Nothing may keep a minor FFmpeg version or a build-tree path:
+                # the archive has to resolve all four libraries through @rpath.
+                for f in "$DIST_DIR"/*; do
+                  [ -f "$f" ] && [ ! -L "$f" ] || continue
+                  file -b "$f" | grep -q 'Mach-O' || continue
+                  BAD=$(otool -L "$f" | awk 'NR > 1 { print $1 }' \
+                        | grep -E 'lib(avcodec|avformat|avutil|swresample)\.' \
+                        | grep -Ev '^@rpath/lib(avcodec|avformat|avutil|swresample)\.[0-9]+\.dylib$' || true)
+                  if [ -n "$BAD" ]; then
+                    echo "::error::$(basename "$f") references non-major FFmpeg names:"
+                    printf '%s\n' "$BAD"
+                    exit 1
+                  fi
+                  if otool -L "$f" | grep -q "$SHARED_DEPS"; then
+                    echo "::error::$(basename "$f") references the build-time FFmpeg tree"
+                    exit 1
+                  fi
+                done
+
+                # CMAKE_SKIP_BUILD_RPATH must leave @loader_path and (for the
+                # FFMPEG variant) the documented Homebrew fallback as the
+                # only LC_RPATH entries -- no ONNX Runtime/ICU build dirs. The
                 # deployment target must not follow the macOS runner image.
                 MACOS_BINS=("$DIST_DIR/cosyvoice-cli" "$DIST_DIR/cosyvoice-server" "$DIST_DIR/cosyvoice-imatrix" "$DIST_DIR/quantize" "$DIST_DIR"/libcosyvoice.*.dylib)
                 MINOS=""
@@ -641,9 +726,15 @@ jobs:
                     echo "::error::missing @loader_path LC_RPATH in $(basename "$f")"
                     exit 1
                   fi
-                  if printf '%s\n' "$RPATHS" | grep -q '^/'; then
-                    echo "::error::absolute LC_RPATH leaked into $(basename "$f"):"
-                    printf '%s\n' "$RPATHS"
+                  if [ "$a" = "FFMPEG" ]; then
+                    ABS=$(printf '%s\n' "$RPATHS" | grep '^/' \
+                          | grep -Ev '^/opt/homebrew/opt/ffmpeg/lib$' || true)
+                  else
+                    ABS=$(printf '%s\n' "$RPATHS" | grep '^/' || true)
+                  fi
+                  if [ -n "$ABS" ]; then
+                    echo "::error::unexpected absolute LC_RPATH in $(basename "$f"):"
+                    printf '%s\n' "$ABS"
                     exit 1
                   fi
                   VER=$(otool -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; exit}')
@@ -684,7 +775,7 @@ jobs:
               # stripped libraries are the only record of what the build linked
               # against, and this keeps the release notes from having to pin
               # versions that later drift (e.g. Homebrew always installs the
-              # latest FFmpeg/ICU).
+              # latest ICU).
               {
                 echo "cosyvoice $OS_NAME-$ARCH"
                 echo "variant: audio=$aLower icu=$iLower"
@@ -775,18 +866,25 @@ jobs:
                     echo "icu: not used (no_icu build)"
                   fi
                   if [ "$a" == "FFMPEG" ]; then
-                    echo "ffmpeg: not bundled - install Homebrew ffmpeg matching the sonames below"
+                    echo "ffmpeg: 9.1 (LGPLv3 shared build, linked but not bundled)"
+                    echo "  https://github.com/ispysoftware/agentdvr-ffmpeg-build/releases/tag/v9.1"
+                    echo "  @rpath/libavcodec.63.dylib, libavformat.63, libavutil.61,"
+                    echo "  libswresample.7 -- resolved, in this order, from:"
+                    echo "    1. the executable's directory: copy libav*.dylib* and"
+                    echo "       libswresample*.dylib* from that zip next to the binaries"
+                    echo "    2. /opt/homebrew/opt/ffmpeg/lib (brew install ffmpeg, 9.x;"
+                    echo "       GPLv3 build, user-provided)"
                   else
                     echo "ffmpeg: not used (miniaudio build)"
                   fi
                   echo
-                  echo "linked Homebrew libraries:"
+                  echo "linked libraries:"
                   # Empty for variants that link neither ICU nor FFmpeg; `|| true`
                   # keeps `set -e -o pipefail` from aborting the step.
                   LIBS=$(for f in "$DIST_DIR"/*; do
                     [ -f "$f" ] || continue
                     otool -L "$f" 2>/dev/null | awk 'NR > 1 { print $1 }'
-                  done | grep -E '/(libicu|libavcodec|libavformat|libavutil|libswresample)' | sort -u || true)
+                  done | grep -E '(^@rpath/lib(avcodec|avformat|avutil|swresample)|/(libicu|libavcodec|libavformat|libavutil|libswresample))' | sort -u || true)
                   if [ -n "$LIBS" ]; then printf '%s\n' "$LIBS" | sed 's/^/  /'; else echo "  none (this variant links neither ICU nor FFmpeg)"; fi
                   echo
                   echo "homebrew packages:"
@@ -795,13 +893,17 @@ jobs:
                   # runner has both kegs installed for every variant, so only
                   # name the ones this archive actually links -- otherwise a
                   # no_icu/miniaudio artifact claims a dependency it never has.
+                  # FFmpeg is never linked from Homebrew (the linked tree is the
+                  # downloaded LGPL build named above).
                   PCS=""
                   if printf '%s\n' "$LIBS" | grep -q '/libicu'; then PCS="icu4c"; fi
-                  if printf '%s\n' "$LIBS" | grep -qE '/lib(av|sw)'; then PCS="${PCS:+${PCS}|}ffmpeg"; fi
                   if [ -n "$PCS" ]; then
                     brew list --versions 2>/dev/null | grep -E "^(${PCS})" | sed 's/^/  /' || true
                   else
-                    echo "  none (this variant links neither ICU nor FFmpeg)"
+                    echo "  none (this variant links no Homebrew library)"
+                  fi
+                  if [ "$a" == "FFMPEG" ]; then
+                    echo "ffmpeg headers: n9.1 (ffmpeg.org release tarball; the linked build is the LGPL tree above)"
                   fi
                 fi
               } > "$DIST_DIR/DEPENDENCIES.txt"
@@ -868,6 +970,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.release_tag }}
+          target_commitish: ${{ github.sha }}
           files: |
             *.7z
             *.txz
