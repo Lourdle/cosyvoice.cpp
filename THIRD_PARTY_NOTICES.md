@@ -173,12 +173,12 @@ corresponding sljit license as well.
   never bundled: it is linked dynamically, and the archive's `DEPENDENCIES.txt` names
   the shared libraries to place next to the executables.
 - How it is obtained: resolution order is `FFMPEG_PREBUILT_DIR` → system FFmpeg
-  (`pkg-config`, then headers/libraries) → pinned prebuilt download. On Windows and
-  Linux that download comes from
-  https://github.com/BtbN/FFmpeg-Builds/releases (`win64`/`winarm64`,
-  `ffmpeg-n9.1-latest-*-lgpl-shared-9.1.zip`; `linux64`/`linuxarm64`,
-  `ffmpeg-n9.1-latest-*-lgpl-shared-9.1.tar.xz`), so the linked sonames do not
-  follow the build host. On macOS the same step downloads the LGPLv3 shared build
+  (`pkg-config`, then headers/libraries) → pinned prebuilt download. On Windows
+  and Linux, CMake resolves the newest 9.1 LGPL shared build from
+  https://github.com/BtbN/FFmpeg-Builds/releases/latest (`winarm64`/`win64`,
+  `ffmpeg-n9.1-*-lgpl-shared-9.1.zip`; `linuxarm64`/`linux64`,
+  `ffmpeg-n9.1-*-lgpl-shared-9.1.tar.xz`), so the linked sonames do not follow
+  the build host. On macOS the same step downloads the LGPLv3 shared build
   published by https://github.com/ispysoftware/agentdvr-ffmpeg-build
   (`ffmpeg9.1-lgpl-macos-arm64-notarized.zip`; only arm64 is wired up), which is
   configured without `--enable-gpl`, plus the matching `ffmpeg-9.1` release
