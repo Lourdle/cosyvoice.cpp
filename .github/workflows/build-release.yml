@@ -306,8 +306,8 @@ jobs:
               }
               if ($avDlls.Count -gt 0) {
                 $deps += "ffmpeg: 9.1 (linked, not bundled: $($avDlls -join ', '))"
-                $deps += "  copy the DLLs next to the executables from the BtbN release"
-                $deps += "  https://github.com/BtbN/FFmpeg-Builds/releases/tag/latest"
+                $deps += "  copy the DLLs next to the executables from the FFmpeg 9.1 LGPL shared build"
+                $deps += "  https://github.com/BtbN/FFmpeg-Builds/releases/latest"
               } else {
                 $deps += "ffmpeg: not used (miniaudio build)"
               }
@@ -809,7 +809,8 @@ jobs:
                   esac
                   if [ "$a" == "FFMPEG" ]; then
                     echo "ffmpeg: 9.1 (linked, not bundled)"
-                    echo "  download https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-${FFMPEG_ARCH_HINT}-lgpl-shared-9.1.tar.xz"
+                    echo "  download the FFmpeg 9.1 LGPL shared build for ${FFMPEG_ARCH_HINT} from"
+                    echo "  https://github.com/BtbN/FFmpeg-Builds/releases/latest"
                     echo "  and copy libavcodec.so.63, libavformat.so.63, libavutil.so.61,"
                     echo "  libswresample.so.7 next to the executables"
                   else
