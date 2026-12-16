@@ -597,6 +597,8 @@ if(NOT COSYVOICE_NO_FRONTEND)
                 endif()
                 set(ORT_EXT "zip")
             elseif(APPLE)
+                # Apple silicon only, matching the arm64-only macOS artifacts;
+                # Intel Macs have to point -DORT_PREBUILT_DIR at their own copy.
                 set(ORT_URL "https://github.com/microsoft/onnxruntime/releases/download/${_ORT_RELEASE_TAG}/onnxruntime-osx-arm64-${_ORT_VERSION}.tgz")
                 set(ORT_DIR "onnxruntime-osx-arm64-${_ORT_VERSION}")
                 set(ORT_EXT "tgz")
@@ -659,7 +661,12 @@ if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
     # FFmpeg (pkg-config, then headers/libraries) -> pinned upstream download.
     # Windows and Linux download the same BtbN build, so the linked soname is
     # identical on both (avcodec-63.dll / libavcodec.so.63) and independent of
-    # whichever FFmpeg major the build host ships. macOS uses Homebrew.
+    # whichever FFmpeg major the build host ships. macOS downloads the LGPLv3
+    # shared build from ispysoftware/agentdvr-ffmpeg-build and, because that
+    # archive is runtime-only, also the matching FFmpeg release tarball for its
+    # public headers; the release artifacts then link
+    # @rpath/libavcodec.63.dylib and never Homebrew's GPL build (which remains
+    # the documented runtime fallback).
     # Android skips host pkg-config and never takes the glibc download: the NDK
     # build supplies FFMPEG_PREBUILT_DIR or uses the MINIAUDIO backend.
     if(NOT EXISTS "${FFMPEG_PREBUILT_DIR}/include/libavcodec/avcodec.h" AND NOT ANDROID)
@@ -718,7 +725,9 @@ if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
     endif()
 
     # Download the pinned upstream build when neither a prebuilt tree nor a
-    # system FFmpeg is available. Only Windows and Linux have upstream builds.
+    # system FFmpeg is available. Only Windows, Linux and macOS have a download
+    # here; macOS has no upstream build that ships headers, so its branch
+    # fetches the FFmpeg release tarball as well.
     if(NOT FFMPEG_FOUND AND NOT EXISTS "${FFMPEG_PREBUILT_DIR}/include/libavcodec/avcodec.h")
         if(WIN32)
             if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
@@ -779,6 +788,119 @@ if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
             else()
                 message(FATAL_ERROR "Failed to download FFmpeg from ${FFMPEG_URL}")
             endif()
+        elseif(APPLE)
+            # Two downloads: the runtime-only LGPL archive (shared libraries,
+            # no headers) and the matching FFmpeg release for the public
+            # headers. configure generates exactly one header the tarball does
+            # not carry (libavutil/avconfig.h); it is written below.
+            #
+            # The artifact is arm64 only: the archive also publishes an x86_64
+            # build, but that path is deliberately not wired up.
+            # CMAKE_SYSTEM_PROCESSOR is lowercase "arm64" on macOS (not the
+            # "ARM64"/"aarch64" the branches above test for) and MATCHES is
+            # case-sensitive, hence the explicit lowercase comparison.
+            # CMAKE_OSX_ARCHITECTURES wins when the caller overrides the target
+            # architecture.
+            set(_FFMPEG_MACOS_ARCH "${CMAKE_SYSTEM_PROCESSOR}")
+            if(CMAKE_OSX_ARCHITECTURES)
+                # A universal build arrives as a list ("arm64;x86_64"), which the
+                # quoted comparison below rejects together with plain x86_64.
+                set(_FFMPEG_MACOS_ARCH "${CMAKE_OSX_ARCHITECTURES}")
+            endif()
+            string(TOLOWER "${_FFMPEG_MACOS_ARCH}" _FFMPEG_MACOS_ARCH)
+            if(NOT _FFMPEG_MACOS_ARCH STREQUAL "arm64")
+                message(FATAL_ERROR
+                    "CosyVoice's macOS FFmpeg download is an Apple silicon build, but "
+                    "CMAKE_SYSTEM_PROCESSOR is '${CMAKE_SYSTEM_PROCESSOR}' and "
+                    "CMAKE_OSX_ARCHITECTURES is '${CMAKE_OSX_ARCHITECTURES}'. On an Intel Mac "
+                    "(or for a universal build) provide your own FFmpeg 9.1 via "
+                    "-DFFMPEG_PREBUILT_DIR=<prefix>, or configure with "
+                    "-DCOSYVOICE_AUDIO_BACKEND=MINIAUDIO.")
+            endif()
+            set(_FFMPEG_LGPL_URL
+                "https://github.com/ispysoftware/agentdvr-ffmpeg-build/releases/download/v9.1/ffmpeg9.1-lgpl-macos-arm64-notarized.zip")
+            set(_FFMPEG_HEADERS_URL "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz")
+            set(_FFMPEG_HEADERS_DIR "ffmpeg-9.1")
+
+            message(STATUS "FFmpeg not found. Downloading pre-built binaries to ${FFMPEG_PREBUILT_DIR}...")
+            file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+            set(_FFMPEG_LGPL_DIR "${CMAKE_BINARY_DIR}/_deps/ffmpeg-macos-lgpl")
+            # Start from a clean tree: a previous failed configure must not be
+            # mistaken for a complete prebuilt FFmpeg.
+            file(REMOVE_RECURSE "${_FFMPEG_LGPL_DIR}" "${FFMPEG_PREBUILT_DIR}")
+            file(MAKE_DIRECTORY "${_FFMPEG_LGPL_DIR}")
+
+            file(DOWNLOAD "${_FFMPEG_LGPL_URL}" "${CMAKE_BINARY_DIR}/_deps/ffmpeg-macos.zip"
+                STATUS DL_STATUS TLS_VERIFY ON)
+            list(GET DL_STATUS 0 DL_ERR_CODE)
+            if(DL_ERR_CODE EQUAL 0)
+                execute_process(
+                    COMMAND ${CMAKE_COMMAND} -E tar xf "${CMAKE_BINARY_DIR}/_deps/ffmpeg-macos.zip"
+                    WORKING_DIRECTORY "${_FFMPEG_LGPL_DIR}"
+                    RESULT_VARIABLE _ffmpeg_untar
+                )
+                if(NOT _ffmpeg_untar EQUAL 0)
+                    message(FATAL_ERROR "Failed to extract FFmpeg from ${_FFMPEG_LGPL_URL}")
+                endif()
+                if(NOT EXISTS "${_FFMPEG_LGPL_DIR}/lib/libavcodec.dylib")
+                    message(FATAL_ERROR
+                        "FFmpeg archive extracted, but lib/libavcodec.dylib is missing; "
+                        "the AgentDVR layout changed")
+                endif()
+            else()
+                list(GET DL_STATUS 1 DL_ERR_MSG)
+                message(FATAL_ERROR "Failed to download FFmpeg from ${_FFMPEG_LGPL_URL}: ${DL_ERR_MSG}")
+            endif()
+
+            file(DOWNLOAD "${_FFMPEG_HEADERS_URL}" "${CMAKE_BINARY_DIR}/_deps/ffmpeg-headers.tar.xz"
+                STATUS DL_STATUS TLS_VERIFY ON)
+            list(GET DL_STATUS 0 DL_ERR_CODE)
+            if(DL_ERR_CODE EQUAL 0)
+                set(_FFMPEG_HEADERS_TMP "${CMAKE_BINARY_DIR}/_deps/ffmpeg-headers")
+                file(REMOVE_RECURSE "${_FFMPEG_HEADERS_TMP}")
+                file(MAKE_DIRECTORY "${_FFMPEG_HEADERS_TMP}")
+                execute_process(
+                    COMMAND ${CMAKE_COMMAND} -E tar xf "${CMAKE_BINARY_DIR}/_deps/ffmpeg-headers.tar.xz"
+                    WORKING_DIRECTORY "${_FFMPEG_HEADERS_TMP}"
+                    RESULT_VARIABLE _ffmpeg_untar
+                )
+                if(NOT _ffmpeg_untar EQUAL 0)
+                    message(FATAL_ERROR "Failed to extract FFmpeg headers from ${_FFMPEG_HEADERS_URL}")
+                endif()
+            else()
+                list(GET DL_STATUS 1 DL_ERR_MSG)
+                message(FATAL_ERROR "Failed to download FFmpeg headers from ${_FFMPEG_HEADERS_URL}: ${DL_ERR_MSG}")
+            endif()
+
+            set(_FFMPEG_HEADERS_SRC "${_FFMPEG_HEADERS_TMP}/${_FFMPEG_HEADERS_DIR}")
+            if(NOT EXISTS "${_FFMPEG_HEADERS_SRC}/libavcodec/avcodec.h")
+                message(FATAL_ERROR
+                    "FFmpeg headers archive extracted, but "
+                    "${_FFMPEG_HEADERS_DIR}/libavcodec/avcodec.h is missing; "
+                    "the ffmpeg.org layout changed")
+            endif()
+
+            # Install the shared libraries, then the public headers. Nested
+            # architecture headers are harmless; nothing here is shipped.
+            file(RENAME "${_FFMPEG_LGPL_DIR}" "${FFMPEG_PREBUILT_DIR}")
+            foreach(_FFMPEG_LIB IN ITEMS libavcodec libavformat libavutil libswresample)
+                file(COPY "${_FFMPEG_HEADERS_SRC}/${_FFMPEG_LIB}/"
+                    DESTINATION "${FFMPEG_PREBUILT_DIR}/include/${_FFMPEG_LIB}"
+                    FILES_MATCHING PATTERN "*.h")
+            endforeach()
+
+            # arm64 is little-endian and tolerates unaligned access. These are
+            # the only definitions configure puts in avconfig.h, and
+            # libavutil/{macros,pixfmt,bswap,intreadwrite}.h include it.
+            file(WRITE "${FFMPEG_PREBUILT_DIR}/include/libavutil/avconfig.h"
+                "/* Generated by cmake/Dependencies.cmake; FFmpeg's configure emits this file. */\n"
+                "#ifndef AVUTIL_AVCONFIG_H\n"
+                "#define AVUTIL_AVCONFIG_H\n"
+                "#define AV_HAVE_BIGENDIAN 0\n"
+                "#define AV_HAVE_FAST_UNALIGNED 1\n"
+                "#endif /* AVUTIL_AVCONFIG_H */\n")
+
+            file(REMOVE_RECURSE "${_FFMPEG_HEADERS_TMP}")
         elseif(ANDROID)
             message(FATAL_ERROR
                 "FFmpeg is not available for Android cross builds: the Linux "
@@ -787,9 +909,9 @@ if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
                 "configure with -DCOSYVOICE_AUDIO_BACKEND=MINIAUDIO.")
         else()
             message(FATAL_ERROR
-                "FFmpeg not found. Install the FFmpeg development package "
-                "(Homebrew ffmpeg on macOS, libavcodec-dev on Linux), or set "
-                "FFMPEG_PREBUILT_DIR to a prebuilt FFmpeg tree.")
+                "FFmpeg not found. Install FFmpeg with pkg-config (or the "
+                "distribution's development package) and point PKG_CONFIG_PATH "
+                "at it, or set FFMPEG_PREBUILT_DIR to a prebuilt FFmpeg tree.")
         endif()
     endif()
 
@@ -882,6 +1004,6 @@ if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
     endif()
 
     if(NOT FFMPEG_FOUND)
-        message(FATAL_ERROR "FFmpeg not found. Install the FFmpeg development package (libavcodec-dev on Linux, ffmpeg via Homebrew on macOS), or set FFMPEG_PREBUILT_DIR to a prebuilt FFmpeg tree.")
+        message(FATAL_ERROR "FFmpeg not found. Install FFmpeg with pkg-config (or the distribution's development package), or set FFMPEG_PREBUILT_DIR to a prebuilt FFmpeg tree.")
     endif()
 endif()
