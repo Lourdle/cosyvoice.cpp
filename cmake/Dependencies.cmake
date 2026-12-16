@@ -653,6 +653,72 @@ if(NOT COSYVOICE_NO_FRONTEND)
     endif()
 endif()
 
+# Look up the newest BtbN build for the requested Windows/Linux architecture.
+# Upstream no longer publishes a stable "latest" release tag: the rolling
+# autobuild release uses commit-stamped asset names, so resolve the asset (and
+# its extracted directory) through the GitHub API.
+function(cosyvoice_resolve_btbn_ffmpeg _arch _out_url _out_dir)
+    set(_release_json "${CMAKE_BINARY_DIR}/_deps/btbn-ffmpeg-release.json")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+    set(_http_headers
+        "HTTPHEADER" "Accept: application/vnd.github+json"
+        "HTTPHEADER" "User-Agent: cosyvoice-cmake"
+    )
+    if(DEFINED ENV{GITHUB_TOKEN} AND NOT "$ENV{GITHUB_TOKEN}" STREQUAL "")
+        list(APPEND _http_headers "HTTPHEADER" "Authorization: Bearer $ENV{GITHUB_TOKEN}")
+    endif()
+
+    set(_dl_code 1)
+    foreach(_attempt RANGE 1 3)
+        file(DOWNLOAD
+            "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
+            "${_release_json}"
+            STATUS _dl_status
+            TIMEOUT 60
+            TLS_VERIFY ON
+            ${_http_headers}
+        )
+        list(GET _dl_status 0 _dl_code)
+        if(_dl_code EQUAL 0)
+            break()
+        endif()
+        if(NOT _attempt EQUAL 3)
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 2)
+        endif()
+    endforeach()
+    if(NOT _dl_code EQUAL 0)
+        message(FATAL_ERROR
+            "Failed to query the latest BtbN FFmpeg release: ${_dl_status}")
+    endif()
+
+    file(READ "${_release_json}" _release_json_text)
+    string(JSON _asset_count LENGTH "${_release_json_text}" assets)
+    if(_asset_count EQUAL 0)
+        message(FATAL_ERROR "The latest BtbN FFmpeg release has no assets")
+    endif()
+
+    math(EXPR _last_asset "${_asset_count} - 1")
+    set(_found FALSE)
+    foreach(_index RANGE 0 ${_last_asset})
+        string(JSON _asset_name GET "${_release_json_text}" assets ${_index} name)
+        if(_asset_name MATCHES "^ffmpeg-n9\\.1-.+-${_arch}-lgpl-shared-9\\.1\\.zip$"
+           OR _asset_name MATCHES "^ffmpeg-n9\\.1-.+-${_arch}-lgpl-shared-9\\.1\\.tar\\.xz$")
+            string(JSON _asset_url GET "${_release_json_text}" assets ${_index} browser_download_url)
+            string(REGEX REPLACE "\\.(zip|tar\\.xz)$" "" _asset_dir "${_asset_name}")
+            set(${_out_url} "${_asset_url}" PARENT_SCOPE)
+            set(${_out_dir} "${_asset_dir}" PARENT_SCOPE)
+            set(_found TRUE)
+            break()
+        endif()
+    endforeach()
+
+    if(NOT _found)
+        message(FATAL_ERROR
+            "The latest BtbN FFmpeg release has no FFmpeg 9.1 LGPL shared "
+            "asset for ${_arch}")
+    endif()
+endfunction()
+
 # 5. FFmpeg (optional, only needed for audio when using FFMPEG backend)
 if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
     set(FFMPEG_FOUND FALSE)
@@ -731,12 +797,11 @@ if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
     if(NOT FFMPEG_FOUND AND NOT EXISTS "${FFMPEG_PREBUILT_DIR}/include/libavcodec/avcodec.h")
         if(WIN32)
             if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
-                set(FFMPEG_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-winarm64-lgpl-shared-9.1.zip")
-                set(FFMPEG_DIR "ffmpeg-n9.1-latest-winarm64-lgpl-shared-9.1")
+                set(_FFMPEG_ARCH "winarm64")
             else()
-                set(FFMPEG_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip")
-                set(FFMPEG_DIR "ffmpeg-n9.1-latest-win64-lgpl-shared-9.1")
+                set(_FFMPEG_ARCH "win64")
             endif()
+            cosyvoice_resolve_btbn_ffmpeg("${_FFMPEG_ARCH}" FFMPEG_URL FFMPEG_DIR)
 
             message(STATUS "FFmpeg not found. Downloading pre-built binaries to ${FFMPEG_PREBUILT_DIR}...")
             file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
@@ -766,8 +831,7 @@ if(COSYVOICE_AUDIO_BACKEND STREQUAL "FFMPEG")
             else()
                 set(_FFMPEG_ARCH "linux64")
             endif()
-            set(FFMPEG_URL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-${_FFMPEG_ARCH}-lgpl-shared-9.1.tar.xz")
-            set(FFMPEG_DIR "ffmpeg-n9.1-latest-${_FFMPEG_ARCH}-lgpl-shared-9.1")
+            cosyvoice_resolve_btbn_ffmpeg("${_FFMPEG_ARCH}" FFMPEG_URL FFMPEG_DIR)
 
             message(STATUS "FFmpeg not found. Downloading pre-built binaries to ${FFMPEG_PREBUILT_DIR}...")
             file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
