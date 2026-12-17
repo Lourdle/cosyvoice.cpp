@@ -6,12 +6,13 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/simd-dispatch.h` | `simd_caps` 结构体、preset、`simd_dispatch<Kernel>`——不含任何 intrinsic 类型，调用方 TU 可安全包含 |
-| `src/simd_detect.cpp` | CPUID/XCR0 特性探测 → 不可变 `g_simd_hw_caps` + 可写 `g_simd_caps`（初始与硬件能力一致）+ `COSYVOICE_SIMD_LEVEL` 环境变量初始化——全部定义在同一 TU，初始化顺序由定义顺序保证（仅 x86-64） |
-| `src/simd-kernels.h` | kernel 类声明 + `simd_vec<C, N>` 向量 typedef + extern template 声明 |
-| `src/simd-kernels-impl.h` | 全部 kernel 本体与支持助手，按 `simd_caps C` 模板化——**只**被层级 TU 包含 |
-| `src/simd-math.h` | 向量 log/sincos 助手（128/256/512）——**只**被层级 TU 包含 |
-| `src/simd/kernels_<tier>.cpp` | 每层一个 TU：定义 `SIMD_TIER_IMPL`，包含上述头文件，实例化本层的 preset |
+| `src/simd/simd-dispatch.h` | `simd_caps` 结构体、preset、`simd_dispatch<Kernel>`——不含任何 intrinsic 类型，调用方 TU 可安全包含 |
+| `src/simd/simd-detect.cpp` | CPUID/XCR0 特性探测 → 不可变 `g_simd_hw_caps` + 可写 `g_simd_caps`（初始与硬件能力一致）+ `COSYVOICE_SIMD_LEVEL` 环境变量初始化——全部定义在同一 TU，初始化顺序由定义顺序保证（仅 x86-64） |
+| `src/simd/simd-kernels.h` | kernel 类声明 + `simd_vec<C, N>` 向量 typedef + extern template 声明 |
+| `src/simd/simd-kernels-impl.h` | 全部 kernel 本体与支持助手，按 `simd_caps C` 模板化——**只**被层级 TU 包含 |
+| `src/simd/simd-math.h` | 向量 log/sincos 助手（128/256/512）——**只**被层级 TU 包含 |
+| `src/simd/kernels-<tier>.cpp` | 每层一个 TU：定义 `SIMD_TIER_IMPL`，包含上述头文件，实例化本层的 preset |
+| `src/simd/cosyvoice-simd.cpp` | 运行时 SIMD 探测/控制 C API（`cosyvoice_get_simd_info`、层级 get/set）；仅 x86-64 |
 
 每个层级 TU **只带自己那层的指令集编译标志**（GCC/Clang：`-msse4.2`、
 `-msse4.2 -mavx`、……、`-mavx512f -mavx512bw -mavx512dq`、`-mavx10.1-256`；
@@ -21,7 +22,7 @@ MSVC：`/arch:SSE4.2`、`/arch:AVX`、`/arch:AVX2`、`/arch:AVX512`、
 x86-64 基线。标量层在所有工具链上都不带任何标志。
 
 kernel 调用点在链接期解析：调用方对象引用
-`Kernel<simd_xxx>::run`（在 `simd-kernels.h` 中 `extern template` 声明），
+`Kernel<simd_xxx>::run`（在 `src/simd/simd-kernels.h` 中 `extern template` 声明），
 由各层级对象提供定义。
 
 ## 能力模型
@@ -55,7 +56,7 @@ AVX10 的 preset 只带 `fma3` + 自己的位。因此共享代码路径在两�
 不存在落穿。`else` 会悬空到下一个宏门的实际残留物上，在
 "AVX10-256 开启、SSE4.2/AVX/AVX2 关闭"这类配置下直接编译失败。
 
-## 探测（`simd_detect.cpp`）
+## 探测（`src/simd/simd-detect.cpp`）
 
 - CPUID leaf 1 → `sse42`、`osxsave`、`avx`、`fma3`。
 - `XGETBV(0)` 门槛：任何 AVX 类位都要求 bit1+bit2（XMM/YMM 状态）。
@@ -79,7 +80,7 @@ AVX10 的 preset 只带 `fma3` + 自己的位。因此共享代码路径在两�
   `cosyvoice_get_simd_level()` / `cosyvoice_set_simd_level()`（特性检测宏
   `COSYVOICE_SIMD_CONTROL_SUPPORTED`）。层级上限作用于**分派层级**而非硬件：
   setter 一次性计算 `simd_caps_for_level(g_simd_hw_caps, level)`
-  （位于 `simd-dispatch.h`）并把结果写入可变的 `g_simd_caps`；分派热路径
+  （位于 `src/simd/simd-dispatch.h`）并把结果写入可变的 `g_simd_caps`；分派热路径
   随后只剩对该值的一次 relaxed 原子加载 + 既有的"最强优先"链——例如
   AVX-512 机器上设 `COSYVOICE_SIMD_LEVEL_AVX2` 会选中 AVX2 层，设
   `COSYVOICE_SIMD_LEVEL_SCALAR` 强制标量层。`AUTO`（默认）恢复为无上限的
@@ -93,7 +94,7 @@ AVX10 的 preset 只带 `fma3` + 自己的位。因此共享代码路径在两�
   relaxed load，相对 O(n) 内核可忽略。`g_simd_level` 只是供
   `cosyvoice_get_simd_level()` / `cosyvoice_simd_info_t.level` 读回用的元数据，
   不参与分派。修改影响后续内核调用；已进入的内核保持其入口时的层级。
-- 环境变量：`COSYVOICE_SIMD_LEVEL` 在**库加载时**（`simd_detect.cpp` 的静态
+- 环境变量：`COSYVOICE_SIMD_LEVEL` 在**库加载时**（`src/simd/simd-detect.cpp` 的静态
   初始化，与探测结果同 TU，初始化顺序由定义顺序保证）读取一次，对所有
   消费者生效。取值（大小写不敏感）：`auto`、
   `scalar`（别名 `none`）、`sse42`（别名 `sse4.2`）、`avx`、`avx2`、
@@ -105,8 +106,8 @@ AVX10 的 preset 只带 `fma3` + 自己的位。因此共享代码路径在两�
   `supported`/`current` 报 0、`scalar_only=true`，仅接受 `AUTO`/`SCALAR`）。
   非 x86（ARM64/SIMDe）构建什么都不导出——层级编译期固定——且头文件特性宏
   未定义；调用需用该宏保护。
-- 层级枚举值是公开 ABI：`simd-dispatch.h` 中的内部 `simd_level` 必须与
-  `cosyvoice_simd_level_t` 完全一致（`cosyvoice-simd.cpp` 里的
+- 层级枚举值是公开 ABI：`src/simd/simd-dispatch.h` 中的内部 `simd_level` 必须与
+  `cosyvoice_simd_level_t` 完全一致（`src/simd/cosyvoice-simd.cpp` 里的
   `static_assert` 逐值校验）。
 
 ## 分派

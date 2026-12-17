@@ -867,7 +867,7 @@ so consumers must guard calls with this macro.
 
 Bit flags for the CPU DSP SIMD capability classes used in
 `cosyvoice_simd_info_t`. They mirror the internal `simd_caps` bits in
-`src/simd-dispatch.h`. `COSYVOICE_SIMD_CAP_AVX512` also serves AVX10-512 parts
+`src/simd/simd-dispatch.h`. `COSYVOICE_SIMD_CAP_AVX512` also serves AVX10-512 parts
 (the dispatch runs them on the AVX-512 tier's kernels).
 
 ## cosyvoice_simd_level_t

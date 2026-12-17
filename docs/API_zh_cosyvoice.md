@@ -858,7 +858,7 @@ SIMD 检测与控制 API 的特性检测宏。仅在 x86-64 构建中定义；�
 ### 说明
 
 CPU DSP SIMD 能力类的位标志，用于 `cosyvoice_simd_info_t`，与
-`src/simd-dispatch.h` 中的内部 `simd_caps` 位一一对应。
+`src/simd/simd-dispatch.h` 中的内部 `simd_caps` 位一一对应。
 `COSYVOICE_SIMD_CAP_AVX512` 同样服务于 AVX10-512 机器（分派将其引导到
 AVX-512 层内核）。
 

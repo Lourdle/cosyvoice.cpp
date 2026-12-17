@@ -116,10 +116,10 @@ corresponding sljit license as well.
 ## KissFFT (FFT reference/adaptation)
 
 - Upstream: https://github.com/mborgerding/kissfft
-- Local usage: `src/fft.cpp`, `src/fft.h`, `src/simd-kernels-impl.h`
+- Local usage: `src/fft.cpp`, `src/fft.h`, `src/simd/simd-kernels-impl.h`
 - Usage in this project: FFT core logic and the radix-2/3/4/5 and generic
   butterflies reference/adapt the KissFFT mixed-radix design
-  (`src/simd-kernels-impl.h`); SIMD optimization/integration is implemented in
+  (`src/simd/simd-kernels-impl.h`); SIMD optimization/integration is implemented in
   this project.
 - Upstream copyright: Copyright (c) 2003-2010 Mark Borgerding
 - License: BSD-3-Clause
@@ -156,7 +156,7 @@ corresponding sljit license as well.
 ## sse_mathfun / AVX_mathfun (portable SIMD math reference)
 
 - Upstream: http://gruntthepeon.free.fr/ssemath/ (Julien Pommier)
-- Local usage: `src/simd-math.h`
+- Local usage: `src/simd/simd-math.h`
 - Usage in this project: the polynomial approximations for log/log10/sin/cos
   follow the Cephes-derived algorithms popularized by sse_mathfun.h /
   AVX_mathfun.h; re-implemented in this project on top of portable SSE/AVX

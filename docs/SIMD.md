@@ -8,12 +8,13 @@ dispatch rules, the AVX10 policy, and the build-time inclusion knobs.
 
 | File | Role |
 |---|---|
-| `src/simd-dispatch.h` | `simd_caps` struct, presets, `simd_dispatch<Kernel>` — no intrinsic types, safe for caller TUs |
-| `src/simd_detect.cpp` | CPUID/XCR0 feature detection → `g_simd_hw_caps` (immutable) + `g_simd_caps` (mutable tier selection, initialized to the same value) + the `COSYVOICE_SIMD_LEVEL` env-var initializer — all in one TU, so init order is definitional (x86-64 only) |
-| `src/simd-kernels.h` | Kernel class declarations + `simd_vec<C, N>` vector typedefs + extern-template declarations |
-| `src/simd-kernels-impl.h` | All kernel bodies + support helpers, templated on `simd_caps C` — included **only** by tier TUs |
-| `src/simd-math.h` | Vector log/sincos helpers (128/256/512) — included **only** by tier TUs |
-| `src/simd/kernels_<tier>.cpp` | One TU per tier: defines `SIMD_TIER_IMPL`, includes the headers above, instantiates its own preset |
+| `src/simd/simd-dispatch.h` | `simd_caps` struct, presets, `simd_dispatch<Kernel>` — no intrinsic types, safe for caller TUs |
+| `src/simd/simd-detect.cpp` | CPUID/XCR0 feature detection → `g_simd_hw_caps` (immutable) + `g_simd_caps` (mutable tier selection, initialized to the same value) + the `COSYVOICE_SIMD_LEVEL` env-var initializer — all in one TU, so init order is definitional (x86-64 only) |
+| `src/simd/simd-kernels.h` | Kernel class declarations + `simd_vec<C, N>` vector typedefs + extern-template declarations |
+| `src/simd/simd-kernels-impl.h` | All kernel bodies + support helpers, templated on `simd_caps C` — included **only** by tier TUs |
+| `src/simd/simd-math.h` | Vector log/sincos helpers (128/256/512) — included **only** by tier TUs |
+| `src/simd/kernels-<tier>.cpp` | One TU per tier: defines `SIMD_TIER_IMPL`, includes the headers above, instantiates its own preset |
+| `src/simd/cosyvoice-simd.cpp` | Runtime SIMD detection/control C API (`cosyvoice_get_simd_info`, level get/set); x86-64 only |
 
 Each tier TU is compiled with **only its own ISA flags** (GCC/Clang: `-msse4.2`,
 `-msse4.2 -mavx`, ..., `-mavx512f -mavx512bw -mavx512dq`, `-mavx10.1-256`;
@@ -24,7 +25,7 @@ caller TUs stay at the plain x86-64 baseline. The scalar tier deliberately
 carries no flags on any toolchain.
 
 Kernel call sites resolve at link time: the caller objects reference
-`Kernel<simd_xxx>::run` (declared `extern template` in `simd-kernels.h`), and
+`Kernel<simd_xxx>::run` (declared `extern template` in `src/simd/simd-kernels.h`), and
 the tier objects provide the definitions.
 
 ## Capability model
@@ -62,7 +63,7 @@ the presets' bits are disjoint, so fall-through is impossible. An `else` would
 dangle onto whatever the next macro gate leaves behind and break
 configurations like "AVX10-256 enabled, SSE4.2/AVX/AVX2 disabled".
 
-## Detection (`simd_detect.cpp`)
+## Detection (`src/simd/simd-detect.cpp`)
 
 - CPUID leaf 1 → `sse42`, `osxsave`, `avx`, `fma3`.
 - `XGETBV(0)` gate: bits 1+2 (XMM/YMM state) required for any AVX-class bit.
@@ -88,7 +89,7 @@ configurations like "AVX10-256 enabled, SSE4.2/AVX/AVX2 disabled".
   / `cosyvoice_set_simd_level()` in `cosyvoice.h` (feature-test macro
   `COSYVOICE_SIMD_CONTROL_SUPPORTED`). The level caps the **dispatch tier**,
   not the hardware: the setter computes
-  `simd_caps_for_level(g_simd_hw_caps, level)` (in `simd-dispatch.h`) once and
+  `simd_caps_for_level(g_simd_hw_caps, level)` (in `src/simd/simd-dispatch.h`) once and
   stores the result into the mutable `g_simd_caps`; the dispatch is then just
   one relaxed atomic load of that value plus the unchanged
   most-capable-first chain, so e.g. `COSYVOICE_SIMD_LEVEL_AVX2` on an
@@ -109,7 +110,7 @@ configurations like "AVX10-256 enabled, SSE4.2/AVX/AVX2 disabled".
   and never feeds the dispatch. A change affects subsequent kernel calls;
   kernels already in flight keep the tier they resolved at entry.
 - Environment variable: `COSYVOICE_SIMD_LEVEL` is read **once at library
-  load** (static initialization in `simd_detect.cpp`, same TU as the
+  load** (static initialization in `src/simd/simd-detect.cpp`, same TU as the
   detection result so init order is definitional) by every consumer. Values
   (case-insensitive): `auto`, `scalar` (alias `none`), `sse42` (alias
   `sse4.2`), `avx`, `avx2`, `avx10-256` (aliases `avx10_256`, `avx10.1-256`,
@@ -123,8 +124,8 @@ configurations like "AVX10-256 enabled, SSE4.2/AVX/AVX2 disabled".
   (ARM64/SIMDe) builds export nothing — the tier is fixed at compile time —
   and the header feature macro is undefined; guard calls with it.
 - The numeric level values are public ABI: the internal `simd_level` enum in
-  `simd-dispatch.h` must stay identical to `cosyvoice_simd_level_t`
-  (a `static_assert` in `cosyvoice-simd.cpp` freezes every value).
+  `src/simd/simd-dispatch.h` must stay identical to `cosyvoice_simd_level_t`
+  (a `static_assert` in `src/simd/cosyvoice-simd.cpp` freezes every value).
 
 ## Dispatch
 
