@@ -433,7 +433,7 @@ static bool load_voice_runtime(const voice_prompt_option& mapping, server_runtim
             mapping.prompt_speech.c_str(),
             mapping.voice.c_str());
         if (errno != 0)
-            fprintf(stderr, "Reason: %s\n", strerror(errno));
+            fprintf(stderr, "Reason: %s\n", format_error(errno).c_str());
         return false;
     }
 
@@ -1175,22 +1175,22 @@ int tool_entry(int argc, char** argv)
         }
         if (options.has_llm_weight_fusion && options.llm_weight_fusion)
         {
-            const char* env = std::getenv("COSYVOICE_LLM_WEIGHT_FUSION");
-            if (env && *env && std::strcmp(env, "0") == 0)
+            const auto env = get_env_var("COSYVOICE_LLM_WEIGHT_FUSION");
+            if (env && !env->empty() && *env == "0")
                 fprintf(stderr, "Warning: COSYVOICE_LLM_WEIGHT_FUSION=0 force-disables LLM weight fusion; --llm-weight-fusion=1 has no effect.\n");
         }
         if (options.has_dit_weight_fusion && options.dit_weight_fusion)
         {
-            const char* env = std::getenv("COSYVOICE_DIT_WEIGHT_FUSION");
-            if (env && *env && std::strcmp(env, "0") == 0)
+            const auto env = get_env_var("COSYVOICE_DIT_WEIGHT_FUSION");
+            if (env && !env->empty() && *env == "0")
                 fprintf(stderr, "Warning: COSYVOICE_DIT_WEIGHT_FUSION=0 force-disables DiT weight fusion; --dit-weight-fusion=1 has no effect.\n");
         }
         if (options.has_sched_reserve)
         {
-            const char* env = std::getenv("COSYVOICE_SCHED_RESERVE");
-            if (env && *env)
+            const auto env = get_env_var("COSYVOICE_SCHED_RESERVE");
+            if (env && !env->empty())
             {
-                if (is_valid_sched_reserve_env(env))
+                if (is_valid_sched_reserve_env(env->c_str()))
                     fprintf(stderr, "Warning: COSYVOICE_SCHED_RESERVE is set; it takes precedence over --sched-reserve.\n");
                 else
                     fprintf(stderr, "Warning: COSYVOICE_SCHED_RESERVE is invalid and will be ignored; --sched-reserve will be used instead.\n");

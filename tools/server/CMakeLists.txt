@@ -95,6 +95,11 @@ if(_use_modules)
         if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS "16.0")
             set(_use_modules FALSE)
             set(_fallback_reason "Clang ${CMAKE_CXX_COMPILER_VERSION} does not support module scanning (requires 16+)")
+        elseif(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+            # clang-cl reports CMAKE_CXX_COMPILER_ID=Clang, but CMake has no
+            # module dependency scanner for its MSVC frontend variant.
+            set(_use_modules FALSE)
+            set(_fallback_reason "ClangCL (clang-cl) does not support C++20 module scanning")
         endif()
     elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
         if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS "14.34")
