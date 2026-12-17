@@ -1,8 +1,4 @@
-﻿#ifdef _MSC_VER
-    #define _CRT_SECURE_NO_WARNINGS
-#endif
-
-#include "tool_common_cosyvoice.h"
+﻿#include "tool_common_cosyvoice.h"
 #ifndef COSYVOICE_CLI_NO_PLAYBACK
     #include "cli_audio_player.h"
 #else
@@ -921,10 +917,12 @@ static void print_tts_runtime_info(
             cosyvoice_get_diffusion_steps(ctx),
             options.diffusion_steps > 0 ? "cli override" : "default").c_str());
     if (!options.interactive)
+    {
         if (!options.seed.empty())
             print_kv_line_string("seed", std::format("{} (--seed)", context_params.seed).c_str());
         else
             print_kv_line_string("seed", std::format("{} (random)", context_params.seed).c_str());
+    }
     print_kv_line_string("strict_seed", enabled_to_string(options.strict_seed));
     print_kv_line_string("llm_kv_cache_type",
         std::format("requested: {}, actual: {} ({})",
@@ -1259,6 +1257,7 @@ static void run_interactive_loop(
 
                 std::string play_error;
                 if (!cli_audio_play_pcm_blocking(item->pcm.data(), static_cast<uint32_t>(item->pcm.size()), sample_rate, &play_error))
+                {
                     if (is_playback_interrupted())
                     {
                         ctrl_c_guard._register();
@@ -1266,6 +1265,7 @@ static void run_interactive_loop(
                     }
                     else
                         print_error_log("Error: %s\n", play_error.c_str());
+                }
             }
 #endif
             else
@@ -2170,10 +2170,10 @@ int tool_entry(int argc, char** argv)
 
     if (options.has_sched_reserve || options.sched_reserve_disabled)
     {
-        const char* env = std::getenv("COSYVOICE_SCHED_RESERVE");
-        if (!options_ignored && env && *env)
+        const auto env = get_env_var("COSYVOICE_SCHED_RESERVE");
+        if (!options_ignored && env && !env->empty())
         {
-            if (is_valid_sched_reserve_env(env))
+            if (is_valid_sched_reserve_env(env->c_str()))
                 print_forced_warning_log(
                     "Warning: COSYVOICE_SCHED_RESERVE is set; it takes precedence over --sched-reserve.\n");
             else
@@ -2186,16 +2186,16 @@ int tool_entry(int argc, char** argv)
 
     if (!options_ignored && options.has_llm_weight_fusion && options.llm_weight_fusion)
     {
-        const char* env = std::getenv("COSYVOICE_LLM_WEIGHT_FUSION");
-        if (env && *env && std::strcmp(env, "0") == 0)
+        const auto env = get_env_var("COSYVOICE_LLM_WEIGHT_FUSION");
+        if (env && !env->empty() && *env == "0")
             print_forced_warning_log(
                 "Warning: COSYVOICE_LLM_WEIGHT_FUSION=0 force-disables LLM weight fusion; --llm-weight-fusion=1 has no effect.\n");
     }
 
     if (!options_ignored && options.has_dit_weight_fusion && options.dit_weight_fusion)
     {
-        const char* env = std::getenv("COSYVOICE_DIT_WEIGHT_FUSION");
-        if (env && *env && std::strcmp(env, "0") == 0)
+        const auto env = get_env_var("COSYVOICE_DIT_WEIGHT_FUSION");
+        if (env && !env->empty() && *env == "0")
             print_forced_warning_log(
                 "Warning: COSYVOICE_DIT_WEIGHT_FUSION=0 force-disables DiT weight fusion; --dit-weight-fusion=1 has no effect.\n");
     }
@@ -2240,7 +2240,7 @@ int tool_entry(int argc, char** argv)
         {
             print_error_log("Error: failed to load prompt_speech file \"%s\".\n", options.prompt_speech.c_str());
             if (errno != 0)
-                print_error_log("Reason: %s\n", strerror(errno));
+                print_error_log("Reason: %s\n", format_error(errno).c_str());
             return 1;
         }
     }

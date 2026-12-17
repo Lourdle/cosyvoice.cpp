@@ -22,7 +22,7 @@ if(NOT MSVC)
 endif()
 
 if(NOT _COSYVOICE_CLI_NO_PLAYBACK)
-    target_include_directories(cosyvoice-cli PRIVATE "${PROJECT_SOURCE_DIR}/vendor/miniaudio")
+    target_include_directories(cosyvoice-cli SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/vendor/miniaudio")
 endif()
 
 if(_COSYVOICE_CLI_NO_PLAYBACK)
