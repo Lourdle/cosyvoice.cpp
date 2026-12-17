@@ -11,7 +11,7 @@
 #include <vector>
 
 static int capture_probs(cosyvoice_llm_token_prob_t*, int, float* probs, uint32_t size,
-    const cosyvoice_sampling_params_t*, int*, uint32_t, void* opaque)
+    const cosyvoice_sampling_params_t*, int*, uint32_t, void* opaque, uint32_t)
 {
     auto& output = *static_cast<std::vector<float>*>(opaque);
     output.assign(probs, probs + size);
@@ -73,7 +73,7 @@ int tool_entry(int argc, char** argv)
     bool ok = true;
     // Rebuild from each full prefix as an independent reference. Never reuse a
     // decode graph in this path. Compare distributions rather than sampled IDs.
-    cosyvoice_set_sampler(ctx, capture_probs, &expected);
+    cosyvoice_llm_set_sampler(ctx, capture_probs, &expected);
     for (int count = 2; count <= 6; ++count) {
         if (!cosyvoice_llm_set_kv_cache_len(ctx, 0) ||
             !cosyvoice_llm_prefill_logits(ctx, weight->type, embeddings.data(), count)) return 1;

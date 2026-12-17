@@ -21,6 +21,21 @@ extern "C" {
 #endif
 
 /**
+ * @brief Legacy custom token sampler callback without a worker number.
+ * @note Deprecated. Use `cosyvoice_llm_sampler_t` and `cosyvoice_llm_set_sampler()`.
+ */
+typedef int (*cosyvoice_sampler_t)(
+    cosyvoice_llm_token_prob_t*        nucleus_probs,
+    int                                k,
+    float*                             probs,
+    uint32_t                           size,
+    const cosyvoice_sampling_params_t* sampling_params,
+    int*                               accepted_tokens,
+    uint32_t                           n_accepted_tokens,
+    void*                              sampler_ctx
+);
+
+/**
  * @brief Legacy parameters used when creating a model context.
  */
 typedef struct cosyvoice_context_params
@@ -57,11 +72,7 @@ typedef struct cosyvoice_context_params
     cosyvoice_builtin_sampler_rng_policy_t builtin_sampler_rng_policy; ///< Controls how the built-in sampler RNG evolves across LLM sessions. Ignored when `sampler` is not null.
 
     // Sampling overrides
-    union
-    {
-        cosyvoice_sampler_t sampler;
-        cosyvoice_sampler_ext_t sampler_ext;
-    }; ///< Optional custom sampler. Pass null to use the built-in sampler.
+    cosyvoice_sampler_t sampler; ///< Optional legacy custom sampler without a worker number. Pass null to use the built-in sampler.
     void* sampler_ctx; ///< User context for `sampler`. Ignored when using the built-in sampler.
 } cosyvoice_context_params_t;
 
@@ -210,6 +221,19 @@ COSYVOICE_API void cosyvoice_get_context_params(
     cosyvoice_context_t         ctx,
     cosyvoice_context_params_t* params
 );
+
+/**
+ * @brief Set a legacy custom sampler without a worker number.
+ * @note Deprecated. Use `cosyvoice_llm_set_sampler()`.
+ * @note If the sampler is null, the default nucleus sampler is used.
+ */
+COSYVOICE_API void cosyvoice_set_sampler(cosyvoice_context_t ctx, cosyvoice_sampler_t sampler, void* sampler_ctx);
+
+/**
+ * @brief Get the current legacy sampler and its context.
+ * @note Deprecated. Use `cosyvoice_llm_get_sampler()`.
+ */
+COSYVOICE_API void cosyvoice_get_sampler(cosyvoice_context_t ctx, cosyvoice_sampler_t* sampler, void** sampler_ctx);
 
 /**
  * @brief Initialize the default backend runtime.

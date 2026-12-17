@@ -32,8 +32,8 @@ struct cosyvoice_model_context
     virtual uint32_t get_n_workers() = 0; ///< Get the total number of worker slots available.
 
     // Sampling Configuration
-    virtual void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx) = 0; ///< Get the current active worker's sampler callback and user context.
-    virtual void set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx) = 0; ///< Set the sampler callback and user context for the active worker.
+    virtual void llm_get_sampler(cosyvoice_llm_sampler_t* sampler, void** sampler_ctx) = 0; ///< Get the current LLM sampler callback and user context.
+    virtual void llm_set_sampler(cosyvoice_llm_sampler_t sampler, void* sampler_ctx) = 0; ///< Set the shared LLM sampler callback and user context.
     virtual cosyvoice_builtin_sampler_rng_policy_t get_builtin_sampler_rng_policy() = 0; ///< Get the RNG policy used by the active worker's built-in sampler.
     virtual bool set_builtin_sampler_rng_policy(cosyvoice_builtin_sampler_rng_policy_t policy) = 0; ///< Set the RNG policy used by the active worker's built-in sampler.
     virtual bool set_sampler_seed(uint32_t seed) = 0; ///< Set the built-in sampler seed for the active worker. The seed is stored even if a custom sampler is active.

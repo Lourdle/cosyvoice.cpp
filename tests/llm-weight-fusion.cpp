@@ -46,7 +46,7 @@ static bool parse_layout_count(std::string_view log, std::string_view layout, si
 }
 
 static int capture_probs(cosyvoice_llm_token_prob_t*, int, float* probs, uint32_t size,
-    const cosyvoice_sampling_params_t*, int*, uint32_t, void* opaque)
+    const cosyvoice_sampling_params_t*, int*, uint32_t, void* opaque, uint32_t)
 {
     auto& output = *static_cast<std::vector<std::vector<float>>*>(opaque);
     output.emplace_back(probs, probs + size);
@@ -125,7 +125,7 @@ static bool run_forward(const char* model, const char* backend_name, bool fusion
         result.logits.data(), result.logits.size(), &result.n_vocab))
         return false;
 
-    cosyvoice_set_sampler(ctx, capture_probs, &result.incremental_probs);
+    cosyvoice_llm_set_sampler(ctx, capture_probs, &result.incremental_probs);
     if (!cosyvoice_llm_set_kv_cache_len(ctx, 0))
         return false;
     for (uint32_t i = 0; i != n_tokens; ++i)
@@ -139,7 +139,7 @@ static bool run_forward(const char* model, const char* backend_name, bool fusion
         return false;
 
     std::vector<std::vector<float>> prefill_capture;
-    cosyvoice_set_sampler(ctx, capture_probs, &prefill_capture);
+    cosyvoice_llm_set_sampler(ctx, capture_probs, &prefill_capture);
     if (!cosyvoice_llm_set_kv_cache_len(ctx, 0)
         || !cosyvoice_llm_prefill_logits(ctx, weight->type, embeddings.data(), n_tokens)
         || cosyvoice_llm_sample_token(ctx) == -1
@@ -149,7 +149,7 @@ static bool run_forward(const char* model, const char* backend_name, bool fusion
     result.prefill_probs = std::move(prefill_capture.front());
 
     std::vector<std::vector<float>> kv_capture;
-    cosyvoice_set_sampler(ctx, capture_probs, &kv_capture);
+    cosyvoice_llm_set_sampler(ctx, capture_probs, &kv_capture);
     if (!cosyvoice_llm_set_kv_cache_len(ctx, 0)
         || !cosyvoice_llm_prefill(ctx, weight->type, embeddings.data(), n_tokens)
         || !cosyvoice_llm_decode(ctx, weight->type, embeddings.data())

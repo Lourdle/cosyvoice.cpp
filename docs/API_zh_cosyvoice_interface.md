@@ -24,8 +24,8 @@ virtual void get_model_params(cosyvoice_model_params_t* params) = 0;
     virtual uint32_t get_worker_no() = 0;
     virtual uint32_t get_n_workers() = 0;
 
-    virtual void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx) = 0;
-    virtual void set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx) = 0;
+    virtual void llm_get_sampler(cosyvoice_llm_sampler_t* sampler, void** sampler_ctx) = 0;
+    virtual void llm_set_sampler(cosyvoice_llm_sampler_t sampler, void* sampler_ctx) = 0;
     virtual cosyvoice_builtin_sampler_rng_policy_t get_builtin_sampler_rng_policy() = 0;
     virtual bool set_builtin_sampler_rng_policy(cosyvoice_builtin_sampler_rng_policy_t policy) = 0;
     virtual bool set_sampler_seed(uint32_t seed) = 0;
@@ -332,17 +332,17 @@ UMA 判定在模型加载阶段完成。运行时通过对比后端 tensor 写�
 
 > **注意**：UMA 检测基于带宽探测的启发式方法，结果可能因硬件、驱动版本和探测时系统负载不同而有偏差，请将其视为粗略参考而非确定性的硬件能力判断。
 
-## cosyvoice_model_context::get_sampler
+## cosyvoice_model_context::llm_get_sampler
 
 ### 语法
 
 ```cpp
-virtual void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx) = 0;
+virtual void llm_get_sampler(cosyvoice_llm_sampler_t* sampler, void** sampler_ctx) = 0;
 ```
 
 ### 说明
 
-获取当前采样器与上下文。
+获取当前共享的 LLM 采样器与上下文。
 
 ### 参数
 
@@ -353,17 +353,17 @@ virtual void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx) = 0;
 
 无返回值。
 
-## cosyvoice_model_context::set_sampler
+## cosyvoice_model_context::llm_set_sampler
 
 ### 语法
 
 ```cpp
-virtual void set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx) = 0;
+virtual void llm_set_sampler(cosyvoice_llm_sampler_t sampler, void* sampler_ctx) = 0;
 ```
 
 ### 说明
 
-设置采样器与上下文。
+设置共享的 LLM 采样器与上下文。回调每次调用都会收到 worker 编号。
 
 ### 参数
 

@@ -7,10 +7,10 @@
 
 以下符号已弃用。它们为了源码兼容性仍会导出，但声明位于 legacy 头文件：
 
-- `cosyvoice-legacy.h`：`cosyvoice_context_params_t`、`cosyvoice_context_params_v2_t`、`cosyvoice_context_params_v3_t`、`cosyvoice_context_params_v4_t`、C++ `..._v2_cpp` / `..._v3_cpp` / `..._v4_cpp`、`cosyvoice_llm_kv_cache_type_t`、`COSYVOICE_LLM_KV_CACHE_TYPE_*`、`cosyvoice_init_default_context_params`、`cosyvoice_load_from_file`、`cosyvoice_load_from_file_with_params` v1-v4、`cosyvoice_get_context_params`、`cosyvoice_init_backend`、`cosyvoice_init_backend_from_path`。
+- `cosyvoice-legacy.h`：`cosyvoice_context_params_t`、`cosyvoice_context_params_v2_t`、`cosyvoice_context_params_v3_t`、`cosyvoice_context_params_v4_t`、C++ `..._v2_cpp` / `..._v3_cpp` / `..._v4_cpp`、`cosyvoice_llm_kv_cache_type_t`、`COSYVOICE_LLM_KV_CACHE_TYPE_*`、`cosyvoice_sampler_t`、`cosyvoice_init_default_context_params`、`cosyvoice_load_from_file`、`cosyvoice_load_from_file_with_params` v1-v4、`cosyvoice_get_context_params`、`cosyvoice_set_sampler`、`cosyvoice_get_sampler`、`cosyvoice_init_backend`、`cosyvoice_init_backend_from_path`。
 - `cosyvoice-lowlevel-legacy.h`：`COSYVOICE_CONTEXT_PARAMS_*_VERSION`、`cosyvoice_load_from_file_ext`、`cosyvoice_load_ext`。
 
-新代码应使用 `cosyvoice_model_params_t`、`cosyvoice_init_default_model_params`、`cosyvoice_load_model`、`cosyvoice_load_model_with_params`、`cosyvoice_load_model_ext`、`cosyvoice_load_model_from_memory`、`cosyvoice_get_model_params` 和 `cosyvoice_init_runtime`。
+新代码应使用 `cosyvoice_model_params_t`、`cosyvoice_llm_sampler_t`、`cosyvoice_llm_set_sampler`、`cosyvoice_llm_get_sampler`、`cosyvoice_init_default_model_params`、`cosyvoice_load_model`、`cosyvoice_load_model_with_params`、`cosyvoice_load_model_ext`、`cosyvoice_load_model_from_memory`、`cosyvoice_get_model_params` 和 `cosyvoice_init_runtime`。
 
 ## COSYVOICE_API
 
@@ -426,12 +426,12 @@ typedef struct cosyvoice_tts_context* cosyvoice_tts_context_t;
 
 可复用 TTS 会话的不透明句柄。
 
-## cosyvoice_sampler_t
+## cosyvoice_llm_sampler_t
 
 ### 语法
 
 ```c
-typedef int (*cosyvoice_sampler_t)(
+typedef int (*cosyvoice_llm_sampler_t)(
     cosyvoice_llm_token_prob_t*        nucleus_probs,
     int                                k,
     float*                             probs,
@@ -439,13 +439,14 @@ typedef int (*cosyvoice_sampler_t)(
     const cosyvoice_sampling_params_t* sampling_params,
     int*                               accepted_tokens,
     uint32_t                           n_accepted_tokens,
-    void*                              sampler_ctx
+    void*                              sampler_ctx,
+    uint32_t                           worker_no
 );
 ```
 
 ### 说明
 
-自定义 token 采样回调。
+自定义 LLM token 采样回调。回调会收到 worker 槽编号，因此共享回调可以为每个 worker 维护独立状态。
 
 ### 参数
 
@@ -457,6 +458,7 @@ typedef int (*cosyvoice_sampler_t)(
 - `accepted_tokens`：截至目前完整的 LLM 历史，包含 vocoder 在合成前会过滤掉的静音 token。
 - `n_accepted_tokens`：该历史长度。
 - `sampler_ctx`：用户上下文指针。
+- `worker_no`：当前激活的 worker 槽编号。
 
 ### 返回值
 
@@ -494,11 +496,7 @@ typedef struct cosyvoice_context_params
     uint32_t seed;
     cosyvoice_builtin_sampler_rng_policy_t builtin_sampler_rng_policy;
 
-    union
-    {
-        cosyvoice_sampler_t     sampler;      // 普通自定义采样器
-        cosyvoice_sampler_ext_t sampler_ext;  // 带 worker 编号的自定义采样器（同一存储）
-    };
+    cosyvoice_sampler_t       sampler;      // 不带 worker 编号的旧版自定义采样器
     void*                     sampler_ctx;
 } cosyvoice_context_params_t;
 ```
@@ -523,8 +521,7 @@ typedef struct cosyvoice_context_params
 - `n_max_seq`：最大序列长度。
 - `seed`：随机种子。
 - `builtin_sampler_rng_policy`：内置采样器 RNG 策略。
-- `sampler`：自定义采样器，`NULL` 表示使用内置采样器。
-- `sampler_ext`：带 worker 编号的自定义采样器，与 `sampler` 共用同一存储。运行时始终以扩展签名调用回调（末位多一个 `worker_no` 参数）；在此槽位放一个普通 `cosyvoice_sampler_t` 也可以，多余参数会被忽略。
+- `sampler`：可选旧版自定义采样器（不带 worker 编号），`NULL` 表示使用内置采样器。运行时仍按带 worker 编号的 `cosyvoice_llm_sampler_t` 签名调用它，在多余参数通过寄存器传递的 ABI 上末尾的 `worker_no` 会被忽略。新代码请使用 `cosyvoice_model_params_t` 中的 `cosyvoice_llm_sampler_t`。
 - `sampler_ctx`：传入采样回调的用户上下文。
 
 ## cosyvoice_runtime_params_t
@@ -708,7 +705,7 @@ typedef struct cosyvoice_model_params
     uint32_t seed;
     cosyvoice_builtin_sampler_rng_policy_t builtin_sampler_rng_policy;
     uint32_t n_workers;
-    cosyvoice_sampler_t sampler;
+    cosyvoice_llm_sampler_t sampler;
     void* sampler_ctx;
 
     cosyvoice_kv_cache_type_t dit_kv_cache_type;
@@ -736,7 +733,7 @@ typedef struct cosyvoice_model_params
 - `llm_allow_kv_cache_fallback`：不支持时是否允许回退 KV 类型。
 - `inference_buffer_policy`：推理缓冲策略。
 - `n_batch`、`n_max_seq`、`seed`、`builtin_sampler_rng_policy`：基础推理与采样配置。
-- `sampler`、`sampler_ctx`：可选自定义采样器；`NULL` 表示内置采样器。
+- `sampler`、`sampler_ctx`：可选共享自定义 LLM 采样器，每次调用都会收到 worker 编号；`NULL` 表示内置采样器。
 - `n_workers`：加载后创建的 worker 槽位数。
 - `dit_kv_cache_type`、`dit_allow_kv_cache_fallback`：DiT KV 缓存类型和回退行为。
 - `dit_kv_fixed_slots`、`dit_kv_offloadable_slots`、`dit_kv_cache_length`：DiT KV 缓存槽位规划。
@@ -819,7 +816,7 @@ COSYVOICE_API bool cosyvoice_get_model_params(
 
 ### 说明
 
-写入已加载上下文的实际模型参数，包括在加载时最终确定的值。特别是 `sched_reserve_frames` 返回实际预留的 mel 帧数，而不是 `COSYVOICE_SCHED_RESERVE_AUTO`：`0` 表示未预留；auto 或由环境变量触发的预留则报告解析后的具体帧数。配置了 DiT KV cache 时会跳过预留，因此即使请求过预留，该字段也返回 `0`。`seed` 与采样器字段同样反映当前 worker 的状态。
+写入已加载上下文的实际模型参数，包括在加载时最终确定的值。特别是 `sched_reserve_frames` 返回实际预留的 mel 帧数，而不是 `COSYVOICE_SCHED_RESERVE_AUTO`：`0` 表示未预留；auto 或由环境变量触发的预留则报告解析后的具体帧数。配置了 DiT KV cache 时会跳过预留，因此即使请求过预留，该字段也返回 `0`。`seed` 反映当前 worker 的状态，而 `sampler` 与 `sampler_ctx` 反映共享的模型级采样器（使用内置采样器时为 `NULL`）。
 
 ### 参数
 
@@ -1590,7 +1587,80 @@ COSYVOICE_API bool cosyvoice_set_generation_config(
 
 该接口不会修改采样率。
 
+## cosyvoice_llm_set_sampler
+
+### 语法
+
+```c
+COSYVOICE_API void cosyvoice_llm_set_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t sampler, void* sampler_ctx);
+```
+
+### 说明
+
+设置共享的自定义 LLM 采样器回调。回调每次调用都会收到 worker 编号。
+
+### 参数
+
+- `ctx`：模型上下文。
+- `sampler`：采样器函数，`NULL` 表示恢复内置采样器。
+- `sampler_ctx`：用户上下文。
+
+### 备注
+
+该回调由模型上下文的所有 worker 共享，会影响绑定到同一批 worker 的所有复制上下文。
+
+## cosyvoice_llm_get_sampler
+
+### 语法
+
+```c
+COSYVOICE_API void cosyvoice_llm_get_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t* sampler, void** sampler_ctx);
+```
+
+### 说明
+
+获取当前共享的 LLM 采样器回调与上下文指针；使用内置采样器时返回 `NULL`。
+
+### 参数
+
+- `ctx`：模型上下文。
+- `sampler`：输出采样器指针。
+- `sampler_ctx`：输出上下文指针。
+
+## cosyvoice_sampler_t
+
+> **已弃用：** `cosyvoice-legacy.h` 中声明的不带 worker 编号的旧版回调类型。新代码请使用 `cosyvoice_llm_sampler_t`。
+
+### 语法
+
+```c
+typedef int (*cosyvoice_sampler_t)(
+    cosyvoice_llm_token_prob_t*        nucleus_probs,
+    int                                k,
+    float*                             probs,
+    uint32_t                           size,
+    const cosyvoice_sampling_params_t* sampling_params,
+    int*                               accepted_tokens,
+    uint32_t                           n_accepted_tokens,
+    void*                              sampler_ctx
+);
+```
+
+### 说明
+
+不带 worker 编号的旧版 token 采样回调。运行时仍按带 worker 编号的 `cosyvoice_llm_sampler_t` 签名调用它；在多余参数通过寄存器传递的 ABI 上，末尾额外的 `worker_no` 参数会被忽略。
+
+### 参数
+
+- `nucleus_probs`、`k`、`probs`、`size`、`sampling_params`、`accepted_tokens`、`n_accepted_tokens`、`sampler_ctx`：含义与 `cosyvoice_llm_sampler_t` 相同。
+
+### 返回值
+
+被选中的 token ID。
+
 ## cosyvoice_set_sampler
+
+> **已弃用：** `cosyvoice-legacy.h` 中声明的旧版 API。请使用 `cosyvoice_llm_set_sampler()`。
 
 ### 语法
 
@@ -1600,7 +1670,7 @@ COSYVOICE_API void cosyvoice_set_sampler(cosyvoice_context_t ctx, cosyvoice_samp
 
 ### 说明
 
-设置自定义采样器回调。
+设置不带 worker 编号的旧版自定义采样器回调。
 
 ### 参数
 
@@ -1608,33 +1678,9 @@ COSYVOICE_API void cosyvoice_set_sampler(cosyvoice_context_t ctx, cosyvoice_samp
 - `sampler`：采样器函数，`NULL` 表示恢复内置采样器。
 - `sampler_ctx`：用户上下文。
 
-## cosyvoice_sampler_ext_t
-
-### 语法
-
-```c
-typedef int (_cdecl * cosyvoice_sampler_ext_t)(
-    cosyvoice_llm_token_prob_t*        nucleus_probs,
-    int                                k,
-    float*                             probs,
-    uint32_t                           size,
-    const cosyvoice_sampling_params_t* sampling_params,
-    int*                               accepted_tokens,
-    uint32_t                           n_accepted_tokens,
-    void*                              sampler_ctx,
-    uint32_t                           worker_no
-);
-```
-
-### 说明
-
-扩展采样器回调，会额外收到 worker 编号。
-
-### 参数
-
-- `worker_no`：当前激活的 worker 槽编号。
-
 ## cosyvoice_get_sampler
+
+> **已弃用：** `cosyvoice-legacy.h` 中声明的旧版 API。请使用 `cosyvoice_llm_get_sampler()`。
 
 ### 语法
 
@@ -1644,7 +1690,7 @@ COSYVOICE_API void cosyvoice_get_sampler(cosyvoice_context_t ctx, cosyvoice_samp
 
 ### 说明
 
-获取当前采样器与其上下文。
+获取当前配置的旧版采样器回调与上下文指针。回调通过 `cosyvoice_sampler_t` 返回；如果配置的是带 worker 编号的 `cosyvoice_llm_sampler_t`，请改用 `cosyvoice_llm_get_sampler()`。
 
 ### 参数
 

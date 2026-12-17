@@ -7,10 +7,10 @@ The runtime supports concurrent inference through multiple worker slots; context
 
 The following symbols are deprecated. They remain exported for source compatibility but are declared in legacy headers:
 
-- `cosyvoice-legacy.h`: `cosyvoice_context_params_t`, `cosyvoice_context_params_v2_t`, `cosyvoice_context_params_v3_t`, `cosyvoice_context_params_v4_t`, the C++ `..._v2_cpp` / `..._v3_cpp` / `..._v4_cpp` variants, `cosyvoice_llm_kv_cache_type_t`, `COSYVOICE_LLM_KV_CACHE_TYPE_*`, `cosyvoice_init_default_context_params`, `cosyvoice_load_from_file`, `cosyvoice_load_from_file_with_params` v1-v4, `cosyvoice_get_context_params`, `cosyvoice_init_backend`, and `cosyvoice_init_backend_from_path`.
+- `cosyvoice-legacy.h`: `cosyvoice_context_params_t`, `cosyvoice_context_params_v2_t`, `cosyvoice_context_params_v3_t`, `cosyvoice_context_params_v4_t`, the C++ `..._v2_cpp` / `..._v3_cpp` / `..._v4_cpp` variants, `cosyvoice_llm_kv_cache_type_t`, `COSYVOICE_LLM_KV_CACHE_TYPE_*`, `cosyvoice_sampler_t`, `cosyvoice_init_default_context_params`, `cosyvoice_load_from_file`, `cosyvoice_load_from_file_with_params` v1-v4, `cosyvoice_get_context_params`, `cosyvoice_set_sampler`, `cosyvoice_get_sampler`, `cosyvoice_init_backend`, and `cosyvoice_init_backend_from_path`.
 - `cosyvoice-lowlevel-legacy.h`: `COSYVOICE_CONTEXT_PARAMS_*_VERSION`, `cosyvoice_load_from_file_ext`, and `cosyvoice_load_ext`.
 
-New code should use `cosyvoice_model_params_t`, `cosyvoice_init_default_model_params`, `cosyvoice_load_model`, `cosyvoice_load_model_with_params`, `cosyvoice_load_model_ext`, `cosyvoice_load_model_from_memory`, `cosyvoice_get_model_params`, and `cosyvoice_init_runtime`.
+New code should use `cosyvoice_model_params_t`, `cosyvoice_llm_sampler_t`, `cosyvoice_llm_set_sampler`, `cosyvoice_llm_get_sampler`, `cosyvoice_init_default_model_params`, `cosyvoice_load_model`, `cosyvoice_load_model_with_params`, `cosyvoice_load_model_ext`, `cosyvoice_load_model_from_memory`, `cosyvoice_get_model_params`, and `cosyvoice_init_runtime`.
 
 ## COSYVOICE_API
 
@@ -431,12 +431,12 @@ typedef struct cosyvoice_tts_context* cosyvoice_tts_context_t;
 
 Opaque handle to a reusable text-to-speech session context.
 
-## cosyvoice_sampler_t
+## cosyvoice_llm_sampler_t
 
 ### Syntax
 
 ```c
-typedef int (*cosyvoice_sampler_t)(
+typedef int (*cosyvoice_llm_sampler_t)(
     cosyvoice_llm_token_prob_t*        nucleus_probs,
     int                                k,
     float*                             probs,
@@ -444,13 +444,14 @@ typedef int (*cosyvoice_sampler_t)(
     const cosyvoice_sampling_params_t* sampling_params,
     int*                               accepted_tokens,
     uint32_t                           n_accepted_tokens,
-    void*                              sampler_ctx
+    void*                              sampler_ctx,
+    uint32_t                           worker_no
 );
 ```
 
 ### Description
 
-Callback used to override token selection from LLM logits.
+Callback used to override token selection from LLM logits. It receives the worker slot number so a shared callback can keep per-worker state.
 
 ### Parameters
 
@@ -462,6 +463,7 @@ Callback used to override token selection from LLM logits.
 - `accepted_tokens`: Full LLM history sampled so far, including any silent tokens the vocoder filter drops before `token2wav`.
 - `n_accepted_tokens`: Length of that history.
 - `sampler_ctx`: User context pointer registered with sampler.
+- `worker_no`: Active worker slot index.
 
 ### Returns
 
@@ -499,11 +501,7 @@ typedef struct cosyvoice_context_params
     uint32_t seed;
     cosyvoice_builtin_sampler_rng_policy_t builtin_sampler_rng_policy;
 
-    union
-    {
-        cosyvoice_sampler_t     sampler;      ///< Plain custom sampler.
-        cosyvoice_sampler_ext_t sampler_ext;  ///< Worker-aware custom sampler (same slot).
-    };
+    cosyvoice_sampler_t       sampler;      ///< Legacy custom sampler without a worker number.
     void*                     sampler_ctx;
 } cosyvoice_context_params_t;
 ```
@@ -528,8 +526,7 @@ Groups context creation options that affect backend behavior, memory planning, a
 - `n_max_seq`: Maximum sequence length.
 - `seed`: RNG seed for built-in sampler and noise generation.
 - `builtin_sampler_rng_policy`: Built-in sampler RNG evolution policy; ignored when `sampler` is non-null.
-- `sampler`: Optional custom sampler; set to `NULL` to use built-in sampler.
-- `sampler_ext`: Worker-aware custom sampler occupying the same storage as `sampler`. The runtime always invokes the callback through the extended signature (a trailing `worker_no` argument); a plain `cosyvoice_sampler_t` in this slot simply ignores the extra argument.
+- `sampler`: Optional legacy custom sampler without a worker number; set to `NULL` to use built-in sampler. The runtime invokes it through the worker-aware `cosyvoice_llm_sampler_t` signature, so the trailing `worker_no` argument is ignored on the ABI where extra arguments are passed in registers. Prefer `cosyvoice_llm_sampler_t` in `cosyvoice_model_params_t`.
 - `sampler_ctx`: User pointer passed to `sampler`.
 
 ## cosyvoice_runtime_params_t
@@ -715,7 +712,7 @@ typedef struct cosyvoice_model_params
     uint32_t seed;
     cosyvoice_builtin_sampler_rng_policy_t builtin_sampler_rng_policy;
     uint32_t n_workers;
-    cosyvoice_sampler_t sampler;
+    cosyvoice_llm_sampler_t sampler;
     void* sampler_ctx;
 
     cosyvoice_kv_cache_type_t dit_kv_cache_type;
@@ -743,7 +740,7 @@ Flat parameters used when loading a model. This struct combines the legacy `cosy
 - `llm_allow_kv_cache_fallback`: Allows fallback to a flash-attention-compatible KV type when unsupported.
 - `inference_buffer_policy`: Strategy for inference-buffer allocation and reuse.
 - `n_batch`, `n_max_seq`, `seed`, `builtin_sampler_rng_policy`: Basic inference and sampling configuration.
-- `sampler`, `sampler_ctx`: Optional custom sampler; `NULL` uses the built-in sampler.
+- `sampler`, `sampler_ctx`: Optional shared custom LLM sampler that receives the worker number on each call; `NULL` uses the built-in sampler.
 - `n_workers`: Number of worker slots available after load.
 - `dit_kv_cache_type`, `dit_allow_kv_cache_fallback`: DiT KV-cache storage type and fallback behavior.
 - `dit_kv_fixed_slots`, `dit_kv_offloadable_slots`, `dit_kv_cache_length`: DiT KV-cache slot planning.
@@ -826,7 +823,7 @@ COSYVOICE_API bool cosyvoice_get_model_params(
 
 ### Description
 
-Writes the effective model parameters of the loaded context, including values finalized at load time. In particular, `sched_reserve_frames` reports the concrete number of reserved mel frames rather than `COSYVOICE_SCHED_RESERVE_AUTO`: `0` means no reservation, while an auto or environment-driven reservation reports the resolved frame count. When a DiT KV cache is configured the reservation is skipped, so the field is `0` even if one was requested. `seed` and the sampler fields likewise reflect the active worker state.
+Writes the effective model parameters of the loaded context, including values finalized at load time. In particular, `sched_reserve_frames` reports the concrete number of reserved mel frames rather than `COSYVOICE_SCHED_RESERVE_AUTO`: `0` means no reservation, while an auto or environment-driven reservation reports the resolved frame count. When a DiT KV cache is configured the reservation is skipped, so the field is `0` even if one was requested. `seed` reflects the active worker state, while `sampler` and `sampler_ctx` reflect the shared model-level sampler (or `NULL` when the built-in sampler is active).
 
 ### Parameters
 
@@ -1608,7 +1605,80 @@ Validates and applies generation configuration, overriding model defaults.
 
 The sample-rate field is not part of this configuration and is not changed by this API.
 
+## cosyvoice_llm_set_sampler
+
+### Syntax
+
+```c
+COSYVOICE_API void cosyvoice_llm_set_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t sampler, void* sampler_ctx);
+```
+
+### Description
+
+Registers a shared custom LLM sampler callback for token selection. The callback receives the worker number on each call.
+
+### Parameters
+
+- `ctx`: Context handle.
+- `sampler`: Callback function; set `NULL` to restore the built-in sampler.
+- `sampler_ctx`: User context pointer passed to the callback.
+
+### Remarks
+
+The callback is shared by all workers of the model context and affects every duplicated context bound to the same workers.
+
+## cosyvoice_llm_get_sampler
+
+### Syntax
+
+```c
+COSYVOICE_API void cosyvoice_llm_get_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t* sampler, void** sampler_ctx);
+```
+
+### Description
+
+Returns the currently configured shared LLM sampler callback and context pointer, or `NULL` when the built-in sampler is active.
+
+### Parameters
+
+- `ctx`: Context handle.
+- `sampler`: Output callback pointer.
+- `sampler_ctx`: Output user context pointer.
+
+## cosyvoice_sampler_t
+
+> **Deprecated:** Legacy callback type declared in `cosyvoice-legacy.h` that omits the worker number. Use `cosyvoice_llm_sampler_t` for new code.
+
+### Syntax
+
+```c
+typedef int (*cosyvoice_sampler_t)(
+    cosyvoice_llm_token_prob_t*        nucleus_probs,
+    int                                k,
+    float*                             probs,
+    uint32_t                           size,
+    const cosyvoice_sampling_params_t* sampling_params,
+    int*                               accepted_tokens,
+    uint32_t                           n_accepted_tokens,
+    void*                              sampler_ctx
+);
+```
+
+### Description
+
+Legacy token sampler callback without a worker number. The runtime still invokes it through the worker-aware `cosyvoice_llm_sampler_t` signature; the extra trailing `worker_no` argument is ignored on the ABI where extra arguments are passed in registers.
+
+### Parameters
+
+- `nucleus_probs`, `k`, `probs`, `size`, `sampling_params`, `accepted_tokens`, `n_accepted_tokens`, `sampler_ctx`: Same as `cosyvoice_llm_sampler_t`.
+
+### Returns
+
+Selected token id.
+
 ## cosyvoice_set_sampler
+
+> **Deprecated:** Legacy API declared in `cosyvoice-legacy.h`. Use `cosyvoice_llm_set_sampler()`.
 
 ### Syntax
 
@@ -1618,7 +1688,7 @@ COSYVOICE_API void cosyvoice_set_sampler(cosyvoice_context_t ctx, cosyvoice_samp
 
 ### Description
 
-Registers a custom sampler callback for token selection.
+Registers a legacy custom sampler callback without a worker number.
 
 ### Parameters
 
@@ -1626,33 +1696,9 @@ Registers a custom sampler callback for token selection.
 - `sampler`: Callback function; set `NULL` to restore built-in sampler.
 - `sampler_ctx`: User context pointer passed to callback.
 
-## cosyvoice_sampler_ext_t
-
-### Syntax
-
-```c
-typedef int (_cdecl * cosyvoice_sampler_ext_t)(
-    cosyvoice_llm_token_prob_t*        nucleus_probs,
-    int                                k,
-    float*                             probs,
-    uint32_t                           size,
-    const cosyvoice_sampling_params_t* sampling_params,
-    int*                               accepted_tokens,
-    uint32_t                           n_accepted_tokens,
-    void*                              sampler_ctx,
-    uint32_t                           worker_no
-);
-```
-
-### Description
-
-Extended sampler callback that receives the worker slot number.
-
-### Parameters
-
-- `worker_no`: Active worker slot index.
-
 ## cosyvoice_get_sampler
+
+> **Deprecated:** Legacy API declared in `cosyvoice-legacy.h`. Use `cosyvoice_llm_get_sampler()`.
 
 ### Syntax
 
@@ -1662,7 +1708,7 @@ COSYVOICE_API void cosyvoice_get_sampler(cosyvoice_context_t ctx, cosyvoice_samp
 
 ### Description
 
-Returns currently configured sampler callback and context pointer.
+Returns the currently configured legacy sampler callback and context pointer. The callback is returned as a `cosyvoice_sampler_t`; callers that configured a worker-aware `cosyvoice_llm_sampler_t` should use `cosyvoice_llm_get_sampler()` instead.
 
 ### Parameters
 

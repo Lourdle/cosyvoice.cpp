@@ -105,8 +105,6 @@ struct cosyvoice_worker_context
     uint32_t prompt_crc32;
     uint32_t sampler_seed;
     cosyvoice_generation_config_t config;
-    cosyvoice_sampler_t sampler;
-    void* sampler_ctx;
     cosyvoice_builtin_sampler_rng_policy_t builtin_sampler_rng_policy;
 
     uint32_t chunk_size;
@@ -196,8 +194,8 @@ struct cosyvoice_model : virtual cosyvoice_model_context, virtual cosyvoice_obje
     const char* get_architecture() override;
     bool is_backend_uma() override;
 
-    void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx) override;
-    void set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx) override;
+    void llm_get_sampler(cosyvoice_llm_sampler_t* sampler, void** sampler_ctx) override;
+    void llm_set_sampler(cosyvoice_llm_sampler_t sampler, void* sampler_ctx) override;
     bool using_builtin_sampler() const;
     bool reset_builtin_sampler_rng();
     cosyvoice_builtin_sampler_rng_policy_t get_builtin_sampler_rng_policy() override;

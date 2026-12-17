@@ -1085,14 +1085,14 @@ bool cosyvoice_is_backend_uma(cosyvoice_context_t ctx)
     return ctx->is_backend_uma();
 }
 
-void cosyvoice_set_sampler(cosyvoice_context_t ctx, cosyvoice_sampler_t sampler, void* sampler_ctx)
+void cosyvoice_llm_set_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t sampler, void* sampler_ctx)
 {
-    return ctx->set_sampler(sampler, sampler_ctx);
+    return ctx->llm_set_sampler(sampler, sampler_ctx);
 }
 
-void cosyvoice_get_sampler(cosyvoice_context_t ctx, cosyvoice_sampler_t* sampler, void** sampler_ctx)
+void cosyvoice_llm_get_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t* sampler, void** sampler_ctx)
 {
-    return ctx->get_sampler(sampler, sampler_ctx);
+    return ctx->llm_get_sampler(sampler, sampler_ctx);
 }
 
 cosyvoice_builtin_sampler_rng_policy_t cosyvoice_get_builtin_sampler_rng_policy(cosyvoice_context_t ctx)

@@ -50,7 +50,7 @@ cosyvoice_worker_context::cosyvoice_worker_context(ggml_backend_t backend)
     gf(nullptr),
     ctx0(ggml_init(ggml_init_params{ .mem_size = ggml_graph_overhead() * kCosyVoiceGraphSize, .no_alloc = true })),
     llm_input(nullptr), llm_probs(nullptr), position_ids(nullptr), causal_mask(nullptr), llm_kv_cache(), dit_kv_cache(),
-    status(GGML_STATUS_SUCCESS), prompt_crc32(0), sampler_seed(0), sampler(nullptr), sampler_ctx(nullptr), builtin_sampler_rng_policy(COSYVOICE_BUILTIN_SAMPLER_RNG_POLICY_RESET_PER_SESSION), nucleus_probs_capacity(0), nucleus_probs_len(0), raw_probs_masked(false) {}
+    status(GGML_STATUS_SUCCESS), prompt_crc32(0), sampler_seed(0), builtin_sampler_rng_policy(COSYVOICE_BUILTIN_SAMPLER_RNG_POLICY_RESET_PER_SESSION), nucleus_probs_capacity(0), nucleus_probs_len(0), raw_probs_masked(false) {}
 
 cosyvoice_model::cosyvoice_model(ggml_backend_t backend, const cosyvoice_model_params_t& params)
     : shared(new cosyvoice_model_shared(params)), workers(reinterpret_cast<cosyvoice_worker_context*>(malloc(sizeof(cosyvoice_worker_context) * params.n_workers)))
@@ -78,8 +78,6 @@ cosyvoice_model::cosyvoice_model(ggml_backend_t backend, const cosyvoice_model_p
         worker->builtin_sampler_rng_policy = shared->params.builtin_sampler_rng_policy;
         worker->sampler_seed = shared->noise_rng();
         worker->sampler_rng.seed(worker->sampler_seed);
-        worker->sampler = reinterpret_cast<cosyvoice_sampler_t>(cosyvoice_llm_sampler);
-        worker->sampler_ctx = workers;
     };
 
     init_worker(workers);
@@ -89,7 +87,7 @@ cosyvoice_model::cosyvoice_model(ggml_backend_t backend, const cosyvoice_model_p
         init_worker(workers + i);
     }
 
-    set_sampler(params.sampler, params.sampler_ctx);
+    llm_set_sampler(params.sampler, params.sampler_ctx);
     worker->config.temperature = 1.f;
     worker->config.max_token_text_ratio = 20.f;
     worker->config.min_token_text_ratio = 2.f;
@@ -149,7 +147,7 @@ cosyvoice_model::cosyvoice_model(ggml_backend_t backend, const cosyvoice_model_p
 
 bool cosyvoice_model::using_builtin_sampler() const
 {
-    return worker->sampler == reinterpret_cast<cosyvoice_sampler_t>(cosyvoice_llm_sampler);
+    return shared->params.sampler == reinterpret_cast<cosyvoice_llm_sampler_t>(cosyvoice_llm_sampler);
 }
 
 bool cosyvoice_model::reset_builtin_sampler_rng()
@@ -426,7 +424,7 @@ void cosyvoice_model::get_model_params(cosyvoice_model_params_t* params)
     params->sched_reserve_frames = shared->sched_reserve_frames > 0
         ? static_cast<uint32_t>(shared->sched_reserve_frames)
         : 0;
-    get_sampler(&params->sampler, &params->sampler_ctx);
+    llm_get_sampler(&params->sampler, &params->sampler_ctx);
 }
 
 const char* cosyvoice_model::get_architecture()
@@ -439,7 +437,7 @@ bool cosyvoice_model::is_backend_uma()
     return shared->backend_uma;
 }
 
-void cosyvoice_model::get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx)
+void cosyvoice_model::llm_get_sampler(cosyvoice_llm_sampler_t* sampler, void** sampler_ctx)
 {
     if (using_builtin_sampler())
     {
@@ -453,7 +451,7 @@ void cosyvoice_model::get_sampler(cosyvoice_sampler_t* sampler, void** sampler_c
     }
 }
 
-void cosyvoice_model::set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx)
+void cosyvoice_model::llm_set_sampler(cosyvoice_llm_sampler_t sampler, void* sampler_ctx)
 {
     if (sampler)
     {
@@ -462,7 +460,7 @@ void cosyvoice_model::set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx
     }
     else
     {
-        shared->params.sampler = reinterpret_cast<cosyvoice_sampler_t>(cosyvoice_llm_sampler);
+        shared->params.sampler = reinterpret_cast<cosyvoice_llm_sampler_t>(cosyvoice_llm_sampler);
         shared->params.sampler_ctx = workers;
         reset_builtin_sampler_rng();
     }
@@ -524,7 +522,7 @@ bool cosyvoice_model::invoke_stage_callback(cosyvoice_stage_t stage, int32_t val
 int cosyvoice_model::llm_sample_token()
 {
     GGML_ASSERT(worker->llm_probs);
-    return shared->params.sampler_ext(
+    return shared->params.sampler(
         reinterpret_cast<cosyvoice_llm_token_prob_t*>(worker->nucleus_probs.get()),
         worker->nucleus_probs_len,
         worker->probs.get(),

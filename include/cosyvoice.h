@@ -188,30 +188,7 @@ typedef struct cosyvoice_tts_context*   cosyvoice_tts_context_t;        // Handl
 // ----------------------------------------------------------------------------
 
 /**
- * @brief Custom token sampler callback.
- * @param nucleus_probs Candidate tokens after nucleus filtering.
- * @param k Number of items in `nucleus_probs`.
- * @param probs Full probability buffer for the current vocabulary distribution.
- * @param size Number of entries in `probs`.
- * @param sampling_params Active sampling parameters.
- * @param accepted_tokens Full LLM history sampled so far, including any silent tokens the vocoder filter drops.
- * @param n_accepted_tokens Length of that history.
- * @param sampler_ctx User context passed to the callback.
- * @return The selected token id.
- */
-typedef int (*cosyvoice_sampler_t)(
-    cosyvoice_llm_token_prob_t*        nucleus_probs,
-    int                                k,
-    float*                             probs,
-    uint32_t                           size,
-    const cosyvoice_sampling_params_t* sampling_params,
-    int*                               accepted_tokens,
-    uint32_t                           n_accepted_tokens,
-    void*                              sampler_ctx
-);
-
-/**
- * @brief Extended custom token sampler callback that includes the worker number for multi-worker contexts.
+ * @brief Custom LLM token sampler callback.
  * @param nucleus_probs Candidate tokens after nucleus filtering.
  * @param k Number of items in `nucleus_probs`.
  * @param probs Full probability buffer for the current vocabulary distribution.
@@ -223,7 +200,7 @@ typedef int (*cosyvoice_sampler_t)(
  * @param worker_no The index of the worker.
  * @return The selected token id.
  */
-typedef int (*cosyvoice_sampler_ext_t)(
+typedef int (*cosyvoice_llm_sampler_t)(
     cosyvoice_llm_token_prob_t*        nucleus_probs,
     int                                k,
     float*                             probs,
@@ -362,11 +339,7 @@ typedef struct cosyvoice_model_params
 
     uint32_t n_workers; ///< Number of workers to use for inference.
 
-    union
-    {
-        cosyvoice_sampler_t sampler;
-        cosyvoice_sampler_ext_t sampler_ext;
-    }; ///< Optional custom sampler. Pass null to use the built-in sampler.
+    cosyvoice_llm_sampler_t sampler; ///< Optional custom LLM sampler. Pass null to use the built-in sampler.
     void* sampler_ctx; ///< User context for `sampler`. Ignored when using the built-in sampler.
 
     union
@@ -669,16 +642,16 @@ COSYVOICE_API int cosyvoice_get_diffusion_steps(cosyvoice_context_t ctx);
 // ----------------------------------------------------------------------------
 
 /**
- * @brief Set a custom sampler for token sampling based on LLM logits.
- * @note The sampler is stored on the active worker.
+ * @brief Set a custom LLM sampler for token sampling based on LLM logits.
+ * @note The sampler is shared by all workers of the model context and receives the worker number on each call.
  * @note If the sampler is null, the default nucleus sampler is used.
  */
-COSYVOICE_API void cosyvoice_set_sampler(cosyvoice_context_t ctx, cosyvoice_sampler_t sampler, void* sampler_ctx);
+COSYVOICE_API void cosyvoice_llm_set_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t sampler, void* sampler_ctx);
 
 /**
- * @brief Get the current active worker's sampler and its context.
+ * @brief Get the current LLM sampler and its context.
  */
-COSYVOICE_API void cosyvoice_get_sampler(cosyvoice_context_t ctx, cosyvoice_sampler_t* sampler, void** sampler_ctx);
+COSYVOICE_API void cosyvoice_llm_get_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t* sampler, void** sampler_ctx);
 
 /**
  * @brief Get the RNG policy used by the active worker's built-in sampler.

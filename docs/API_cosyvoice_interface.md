@@ -24,8 +24,8 @@ struct cosyvoice_model_context
     virtual uint32_t get_worker_no() = 0;
     virtual uint32_t get_n_workers() = 0;
 
-    virtual void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx) = 0;
-    virtual void set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx) = 0;
+    virtual void llm_get_sampler(cosyvoice_llm_sampler_t* sampler, void** sampler_ctx) = 0;
+    virtual void llm_set_sampler(cosyvoice_llm_sampler_t sampler, void* sampler_ctx) = 0;
     virtual cosyvoice_builtin_sampler_rng_policy_t get_builtin_sampler_rng_policy() = 0;
     virtual bool set_builtin_sampler_rng_policy(cosyvoice_builtin_sampler_rng_policy_t policy) = 0;
     virtual bool set_sampler_seed(uint32_t seed) = 0;
@@ -332,17 +332,17 @@ The result is determined at model load time. The runtime compares backend tensor
 
 > **Note**: UMA detection is a heuristic based on bandwidth probing. Results may be inaccurate depending on hardware, driver version, and system load at probe time. Treat the result as a rough hint rather than a definitive hardware capability.
 
-## cosyvoice_model_context::get_sampler
+## cosyvoice_model_context::llm_get_sampler
 
 ### Syntax
 
 ```cpp
-virtual void get_sampler(cosyvoice_sampler_t* sampler, void** sampler_ctx) = 0;
+virtual void llm_get_sampler(cosyvoice_llm_sampler_t* sampler, void** sampler_ctx) = 0;
 ```
 
 ### Description
 
-Gets current sampler and user context.
+Gets the current shared LLM sampler and user context.
 
 ### Parameters
 
@@ -353,17 +353,17 @@ Gets current sampler and user context.
 
 No return value.
 
-## cosyvoice_model_context::set_sampler
+## cosyvoice_model_context::llm_set_sampler
 
 ### Syntax
 
 ```cpp
-virtual void set_sampler(cosyvoice_sampler_t sampler, void* sampler_ctx) = 0;
+virtual void llm_set_sampler(cosyvoice_llm_sampler_t sampler, void* sampler_ctx) = 0;
 ```
 
 ### Description
 
-Sets sampler callback and context.
+Sets the shared LLM sampler callback and context. The callback receives the worker number on each call.
 
 ### Parameters
 

@@ -51,7 +51,7 @@ static cosyvoice_model_params_t cosyvoice_context_params_to_model_params(
     params_flat.n_max_seq = params->n_max_seq;
     params_flat.seed = params->seed;
     params_flat.builtin_sampler_rng_policy = params->builtin_sampler_rng_policy;
-    params_flat.sampler = params->sampler;
+    params_flat.sampler = reinterpret_cast<cosyvoice_llm_sampler_t>(params->sampler);
     params_flat.sampler_ctx = params->sampler_ctx;
 
     params_flat.strict_seed_mode = true;
@@ -182,6 +182,18 @@ void cosyvoice_get_context_params(cosyvoice_context_t ctx, cosyvoice_context_par
     params->n_max_seq = model_params.n_max_seq;
     params->seed = model_params.seed;
     params->builtin_sampler_rng_policy = model_params.builtin_sampler_rng_policy;
-    params->sampler = model_params.sampler;
+    params->sampler = reinterpret_cast<cosyvoice_sampler_t>(model_params.sampler);
     params->sampler_ctx = model_params.sampler_ctx;
+}
+
+void cosyvoice_set_sampler(cosyvoice_context_t ctx, cosyvoice_sampler_t sampler, void* sampler_ctx)
+{
+    ctx->llm_set_sampler(reinterpret_cast<cosyvoice_llm_sampler_t>(sampler), sampler_ctx);
+}
+
+void cosyvoice_get_sampler(cosyvoice_context_t ctx, cosyvoice_sampler_t* sampler, void** sampler_ctx)
+{
+    cosyvoice_llm_sampler_t llm_sampler = nullptr;
+    ctx->llm_get_sampler(&llm_sampler, sampler_ctx);
+    *sampler = reinterpret_cast<cosyvoice_sampler_t>(llm_sampler);
 }
