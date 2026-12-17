@@ -62,7 +62,7 @@ struct result
 
 bool zero_copy_expected(const options& opt)
 {
-    if (const char* env = std::getenv("COSYVOICE_NO_MMAP_ZEROCOPY"); env && *env && std::strcmp(env, "0") != 0)
+    if (const auto env = get_env_var("COSYVOICE_NO_MMAP_ZEROCOPY"); env && !env->empty() && *env != "0")
         return false;
 
     ggml_backend_t backend = ggml_backend_init_by_name(opt.device, nullptr);
