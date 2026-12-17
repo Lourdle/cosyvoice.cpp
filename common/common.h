@@ -1,12 +1,22 @@
-#pragma once
+﻿#pragma once
 
 #include <utility>
 #include <fstream>
+#include <optional>
 #include <string>
+#include <string_view>
 
 #ifdef _WIN32
 std::wstring utf8_to_wstr(const char* utf8);
 #endif
+
+// Returns the value of an environment variable as UTF-8, or std::nullopt when
+// the variable is not set. On Windows the wide environment is read so non-ASCII
+// values stay valid UTF-8.
+std::optional<std::string> get_env_var(std::string_view name);
+
+// Returns a thread-safe textual description of an errno value.
+std::string format_error(int errnum);
 
 inline
 std::ifstream open_ifstream_utf8(const char* path, std::ios::openmode mode = std::ios::binary)

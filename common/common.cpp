@@ -3,13 +3,57 @@
 #ifdef _WIN32
     #define NOMINMAX
     #include <Windows.h>
+    #include <cstdlib>
     #include <cstring>
 #else
+    #include <cstdlib>
     #include <sys/mman.h>
     #include <sys/stat.h>
     #include <unistd.h>
     #include <fcntl.h>
 #endif
+
+#include <system_error>
+
+std::optional<std::string> get_env_var(std::string_view name)
+{
+#ifdef _WIN32
+    const std::wstring wide_name = utf8_to_wstr(std::string(name).c_str());
+    wchar_t* buffer = nullptr;
+    size_t buffer_size = 0;
+    const errno_t err = _wdupenv_s(&buffer, &buffer_size, wide_name.c_str());
+    if (err != 0 || !buffer)
+    {
+        std::free(buffer);
+        return std::nullopt;
+    }
+
+    const int utf8_len = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, nullptr, 0, nullptr, nullptr);
+    if (utf8_len <= 0)
+    {
+        std::free(buffer);
+        return std::nullopt;
+    }
+    std::string value(static_cast<size_t>(utf8_len), '\0');
+    const int written = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, value.data(), utf8_len, nullptr, nullptr);
+    std::free(buffer);
+    if (written != utf8_len)
+        return std::nullopt;
+    value.resize(static_cast<size_t>(utf8_len - 1));
+    return value;
+#else
+    const std::string key(name);
+    const char* value = std::getenv(key.c_str());
+    if (!value)
+        return std::nullopt;
+    return std::string(value);
+#endif
+}
+
+std::string format_error(int errnum)
+{
+    return std::error_code(errnum, std::generic_category()).message();
+}
 
 #ifdef _WIN32
 std::wstring utf8_to_wstr(const char* utf8)

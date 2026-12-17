@@ -189,11 +189,11 @@ bool is_valid_sched_reserve_env(std::string_view value)
 
 bool memory_pool_env_bytes(uint64_t* bytes)
 {
-    const char* env = std::getenv("COSYVOICE_MEMORY_POOL_BYTES");
+    const auto env = get_env_var("COSYVOICE_MEMORY_POOL_BYTES");
     if (!env)
         return false;
 
-    std::string_view value(env);
+    std::string_view value(*env);
     while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
         value.remove_prefix(1);
     while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
