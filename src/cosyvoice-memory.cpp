@@ -1,5 +1,6 @@
 ﻿#include "cosyvoice-internal.h"
 #include "cosyvoice-memory.h"
+#include "common.h"
 
 #include <atomic>
 #include <cctype>
@@ -166,15 +167,15 @@ namespace
             return;
         g_env_checked = true;
 
-        const char* env = std::getenv(kPoolBytesEnv);
+        const auto env = get_env_var(kPoolBytesEnv);
         if (!env)
             return;
 
         uint64_t bytes = 0;
-        if (!parse_pool_bytes(env, bytes))
+        if (!parse_pool_bytes(env->c_str(), bytes))
         {
             log_line(GGML_LOG_LEVEL_WARN,
-                std::format("ignoring invalid {}=\"{}\".\n", kPoolBytesEnv, env));
+                std::format("ignoring invalid {}=\"{}\".\n", kPoolBytesEnv, *env));
             return;
         }
 

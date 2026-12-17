@@ -1207,8 +1207,8 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     // incompatible with zero-copy weight views over host memory.
     const auto weight_fusion_requested = [](const char* env_name, bool requested)
     {
-        const char* env = std::getenv(env_name);
-        const bool disabled_by_env = env && *env && std::strcmp(env, "0") == 0;
+        const auto env = get_env_var(env_name);
+        const bool disabled_by_env = env && !env->empty() && *env == "0";
         return requested && !disabled_by_env;
     };
 
@@ -1363,11 +1363,11 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     // Debug knob: override the largest weight allocation so the multi-buffer
     // path can be exercised on backends that report no limit (CUDA and CPU
     // return SIZE_MAX). The value is in bytes; 0 removes the cap.
-    if (const char* env = std::getenv("COSYVOICE_MAX_WEIGHT_BUFFER_SIZE"); env && *env)
+    if (const auto env = get_env_var("COSYVOICE_MAX_WEIGHT_BUFFER_SIZE"); env && !env->empty())
     {
-        const auto* const end = env + std::strlen(env);
+        const auto* const end = env->data() + env->size();
         size_t requested = 0;
-        const auto [ptr, ec] = std::from_chars(env, end, requested);
+        const auto [ptr, ec] = std::from_chars(env->data(), end, requested);
         if (ec == std::errc{} && ptr == end)
         {
             max_buffer_size = requested != 0 ? requested : std::numeric_limits<size_t>::max();
@@ -1383,7 +1383,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         }
         else
             cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, format_pooled(
-                "weights: ignoring invalid COSYVOICE_MAX_WEIGHT_BUFFER_SIZE=\"{}\"\n", env).c_str());
+                "weights: ignoring invalid COSYVOICE_MAX_WEIGHT_BUFFER_SIZE=\"{}\"\n", *env).c_str());
     }
 
     vector<ggml_backend_buffer_ptr> device_buffers;
@@ -1703,12 +1703,12 @@ void cosyvoice_model_3::load(gguf_loader& loader)
     // the context parameters, and anything else is clamped to what the model
     // can emit.
     int64_t sched_reserve_frames = -1;
-    const char* sched_env = std::getenv("COSYVOICE_SCHED_RESERVE");
+    const auto sched_env = get_env_var("COSYVOICE_SCHED_RESERVE");
     int64_t sched_env_value = 0;
     bool sched_env_valid = false;
     if (sched_env)
     {
-        std::string_view value_text(sched_env);
+        std::string_view value_text(*sched_env);
         while (!value_text.empty() && std::isspace(static_cast<unsigned char>(value_text.front())))
             value_text.remove_prefix(1);
         while (!value_text.empty() && std::isspace(static_cast<unsigned char>(value_text.back())))
@@ -1720,7 +1720,7 @@ void cosyvoice_model_3::load(gguf_loader& loader)
         {
             cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, format_pooled(
                 "ignoring invalid COSYVOICE_SCHED_RESERVE=\"{}\": expected a non-negative mel frame count.\n",
-                sched_env).c_str());
+                *sched_env).c_str());
         }
         else
         {

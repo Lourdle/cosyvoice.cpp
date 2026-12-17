@@ -1,9 +1,9 @@
-#pragma once
+﻿#pragma once
 
 #include "cosyvoice-internal.h"
+#include "common.h"
 
 #include <cstdint>
-#include <cstdlib>
 
 struct stage_timing_round
 {
@@ -33,7 +33,7 @@ struct stage_timing_round
 
 inline bool stage_timing_enabled()
 {
-    static const bool enabled = std::getenv("COSYVOICE_STAGE_TIMING") != nullptr;
+    static const bool enabled = get_env_var("COSYVOICE_STAGE_TIMING").has_value();
     return enabled;
 }
 
