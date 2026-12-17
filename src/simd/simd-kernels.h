@@ -1,11 +1,11 @@
-#pragma once
+﻿#pragma once
 
 // ---------------------------------------------------------------------------
 // SIMD kernel class DECLARATIONS + per-tier explicit-instantiation plumbing.
 //
 // The kernel bodies live in simd-kernels-impl.h, which is included ONLY by the
-// dedicated one-source-per-tier targets (src/simd/kernels_{scalar,sse42,avx,
-// avx2,avx512}.cpp) that explicit-instantiate them for their preset.
+// dedicated one-source-per-tier targets (src/simd/kernels-{scalar,sse42,avx,
+// avx2,avx512,avx10-1-256}.cpp) that explicit-instantiate them for their preset.
 // Callers compile against ONLY these declarations: gcc/clang/MSVC otherwise
 // semantics-check an inline member body even under `extern template` (for
 // inlining), which would require the -m<isa> flags only the matching tier

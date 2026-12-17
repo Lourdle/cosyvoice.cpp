@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // ---------------------------------------------------------------------------
 // SIMD implementation header (tier objects only). Include ONLY from the tier
@@ -1388,9 +1388,9 @@ void fft_bfly5_kernel<C>::run(float* Foutr, float* Fouti, int fstride, const flo
     float ybr = tw_r[fstride * 2 * m];
     float ybi = tw_i[fstride * 2 * m];
 
-    float* F0r = Foutr, * F1r = Foutr + m, * F2r = Foutr + 2 * m,
+    [[maybe_unused]] float* F0r = Foutr, * F1r = Foutr + m, * F2r = Foutr + 2 * m,
         * F3r = Foutr + 3 * m, * F4r = Foutr + 4 * m;
-    float* F0i = Fouti, * F1i = Fouti + m, * F2i = Fouti + 2 * m,
+    [[maybe_unused]] float* F0i = Fouti, * F1i = Fouti + m, * F2i = Fouti + 2 * m,
         * F3i = Fouti + 3 * m, * F4i = Fouti + 4 * m;
 
 #if defined(COSYVOICE_HAS_AVX512)

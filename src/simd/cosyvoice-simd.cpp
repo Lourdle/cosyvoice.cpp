@@ -1,16 +1,16 @@
-// Runtime SIMD detection & control C API (cosyvoice.h "SIMD Detection &
+﻿// Runtime SIMD detection & control C API (cosyvoice.h "SIMD Detection &
 // Control API" section). x86-64 only: on non-x86 targets the SIMD tier is
 // fixed at compile time (SIMDe/NEON emulation above the scalar fallback, or
 // scalar-only), so CMake drops this TU from the library and the
 // COSYVOICE_SIMD_CONTROL_SUPPORTED feature macro is undefined there; the
 // internal arch guard below is kept as defense-in-depth. Consumers must guard
 // calls with the feature macro. On x86 this TU is compiled in every
-// configuration: under COSYVOICE_NO_SIMD simd_detect.cpp is skipped (no
+// configuration: under COSYVOICE_NO_SIMD simd-detect.cpp is skipped (no
 // g_simd_hw_caps/g_simd_caps to consult), the dispatch is scalar-only, and
 // the API reports the static picture (set only accepts AUTO/SCALAR, both of
 // which already mean scalar).
 
-#include "cosyvoice-internal.h"
+#include "../cosyvoice-internal.h"
 #include "simd-dispatch.h"
 
 // Keep the two enums frozen together; the dispatch chains the internal one.

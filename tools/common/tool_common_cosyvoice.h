@@ -44,7 +44,7 @@ using cosyvoice_audio_encoder_handle = std::unique_ptr<cosyvoice_audio_encoder, 
 #ifdef COSYVOICE_SIMD_CONTROL_SUPPORTED
 // CPU DSP SIMD tier name parsing, shared by the CLI and the server. The name
 // set must stay in sync with the internal env-var mapping in
-// src/cosyvoice-simd.cpp (COSYVOICE_SIMD_LEVEL).
+// src/simd/cosyvoice-simd.cpp (COSYVOICE_SIMD_LEVEL).
 inline bool parse_simd_level_arg(const std::string& value, cosyvoice_simd_level_t* result)
 {
     const auto lowered = to_lower(value);

@@ -64,12 +64,11 @@ if(NOT COSYVOICE_NO_FRONTEND)
     list(APPEND OBJECT_LIBS cosyvoice-frontend)
 endif()
 
-# simd_detect.cpp is the only definition of g_simd_hw_caps/g_simd_caps (and
+# simd-detect.cpp is the only definition of g_simd_hw_caps/g_simd_caps (and
 # the COSYVOICE_SIMD_LEVEL env initializer), referenced solely by x86 dispatch
-# and the SIMD control API -- drop it from the sources when they can never be
-# used.
-if(COSYVOICE_NO_SIMD OR NOT COSYVOICE_TARGET_IS_X86)
-    list(REMOVE_ITEM COSYVOICE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/simd_detect.cpp")
+# and the SIMD control API -- add it only when it can be used (x86 with SIMD).
+if(COSYVOICE_TARGET_IS_X86 AND NOT COSYVOICE_NO_SIMD)
+    list(APPEND COSYVOICE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/simd/simd-detect.cpp")
 endif()
 
 # cosyvoice-simd.cpp implements the x86-only SIMD detection/control C API (the
@@ -78,8 +77,8 @@ endif()
 # where it exports the static scalar-only reporting picture. The
 # COSYVOICE_TARGET_IS_X86 probe mirrors exactly the header's
 # __x86_64__/_M_X64 gate, so declarations and exports can never disagree.
-if(NOT COSYVOICE_TARGET_IS_X86)
-    list(REMOVE_ITEM COSYVOICE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/cosyvoice-simd.cpp")
+if(COSYVOICE_TARGET_IS_X86)
+    list(APPEND COSYVOICE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/simd/cosyvoice-simd.cpp")
 endif()
 
 add_library(cosyvoice ${COSYVOICE_SOURCES})
@@ -289,7 +288,7 @@ endforeach()
 # own OBJECT library with ONLY that class's ISA flags: -m<isa>... on GNU/Clang,
 # /arch:<isa> on MSVC (>=17.10 provides /arch:SSE4.2; /arch:AVX10.1 with
 # /vlen=N for the AVX10 tiers -- AVX10.2 parts run the 10.1 tiers). Kernel bodies live in
-# simd-kernels-impl.h, which is included solely by these TUs, so every emitted
+# simd/simd-kernels-impl.h, which is included solely by these TUs, so every emitted
 # instruction -- intrinsics AND compiler auto-vectorization -- is bounded to the
 # tier's own ISA, while caller TUs stay at the plain SSE2 baseline. The scalar
 # fallback deliberately carries no flags on either toolchain.
@@ -300,7 +299,7 @@ set(COSYVOICE_TIER_LIBS "")
 # is disabled (COSYVOICE_NO_SIMD).  On non-x86 + SIMDe the sse42 tier already
 # provides the best path via NEON emulation; scalar is never dispatched.
 if(COSYVOICE_TARGET_IS_X86 OR COSYVOICE_NO_SIMD)
-    add_library(cosyvoice-tier-scalar OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels_scalar.cpp")
+    add_library(cosyvoice-tier-scalar OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels-scalar.cpp")
     list(APPEND COSYVOICE_TIER_LIBS cosyvoice-tier-scalar)
 endif()
 
@@ -346,11 +345,11 @@ function(add_cosyvoice_simd_tier TIER TIER_SRC FLAGS MSVC_ARCH EFF)
     set(COSYVOICE_TIER_LIBS ${COSYVOICE_TIER_LIBS} PARENT_SCOPE)
 endfunction()
 
-add_cosyvoice_simd_tier(sse42   "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels_sse42.cpp"   "-msse4.2" "/arch:SSE4.2" ${_EFF_SSE42})
-add_cosyvoice_simd_tier(avx     "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels_avx.cpp"     "-msse4.2;-mavx" "/arch:AVX" ${_EFF_AVX})
-add_cosyvoice_simd_tier(avx2    "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels_avx2.cpp"    "-msse4.2;-mavx;-mavx2;-mfma" "/arch:AVX2" ${_EFF_AVX2})
-add_cosyvoice_simd_tier(avx512  "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels_avx512.cpp"  "-msse4.2;-mavx;-mavx2;-mfma;-mavx512f;-mavx512bw;-mavx512dq" "/arch:AVX512" ${_EFF_512})
-add_cosyvoice_simd_tier(avx10_1_256 "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels_avx10_1_256.cpp" "-mavx10.1-256" "/arch:AVX10.1;/vlen=256" ${_EFF_10_1_256})
+add_cosyvoice_simd_tier(sse42   "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels-sse42.cpp"   "-msse4.2" "/arch:SSE4.2" ${_EFF_SSE42})
+add_cosyvoice_simd_tier(avx     "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels-avx.cpp"     "-msse4.2;-mavx" "/arch:AVX" ${_EFF_AVX})
+add_cosyvoice_simd_tier(avx2    "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels-avx2.cpp"    "-msse4.2;-mavx;-mavx2;-mfma" "/arch:AVX2" ${_EFF_AVX2})
+add_cosyvoice_simd_tier(avx512  "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels-avx512.cpp"  "-msse4.2;-mavx;-mavx2;-mfma;-mavx512f;-mavx512bw;-mavx512dq" "/arch:AVX512" ${_EFF_512})
+add_cosyvoice_simd_tier(avx10_1_256 "${CMAKE_CURRENT_SOURCE_DIR}/simd/kernels-avx10-1-256.cpp" "-mavx10.1-256" "/arch:AVX10.1;/vlen=256" ${_EFF_10_1_256})
 
 # The callers' unresolved kernel references resolve against these objects when
 # libcosyvoice is linked. Scalar (simd_none) is included when built (x86 or
@@ -359,7 +358,7 @@ if(COSYVOICE_TIER_LIBS)
     target_link_libraries(cosyvoice PRIVATE ${COSYVOICE_TIER_LIBS})
 endif()
 
-# Tier TUs include simd-kernels-impl.h / simd-math.h, whose SIMD guards
+# Tier TUs include simd/simd-kernels-impl.h / simd/simd-math.h, whose SIMD guards
 # (COSYVOICE_NO_SIMD, the SIMDe includes) key off exactly the same settings as
 # the callers -- so every tier object must receive them too, above all the
 # SIMDe include directory on non-x86 builds.

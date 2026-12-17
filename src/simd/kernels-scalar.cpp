@@ -3,7 +3,7 @@
 // live in simd-kernels-impl.h, so even the scalar path is explicit-instantiated
 // in its own TU and callers just emit external calls.
 #define SIMD_TIER_IMPL
-#include "../simd-kernels.h"
-#include "../simd-kernels-impl.h"
+#include "simd-kernels.h"
+#include "simd-kernels-impl.h"
 
 SIMD_INSTANTIATE_KERNELS(simd_none)

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // ---------------------------------------------------------------------------
 // Pure SIMD dispatch: capability struct + presets + runtime tier selection.
@@ -97,7 +97,7 @@ constexpr simd_caps simd_avx10_1_256 { .sse42=false, .avx=false, .fma3=true,  .a
 // CPUID/XCR0 detection result; g_simd_caps is the mutable tier selection the
 // dispatch actually reads (initialized to the hardware truth; the C API
 // setter and the COSYVOICE_SIMD_LEVEL env-var initializer store capped copies
-// into it). Both are defined by simd_detect.cpp -- x86-64 only, and skipped
+// into it). Both are defined by simd-detect.cpp -- x86-64 only, and skipped
 // entirely under COSYVOICE_NO_SIMD -- and are extern-declared under the same
 // conditions so non-x86 callers never reference a missing symbol.
 #if !defined(COSYVOICE_NO_SIMD) && (defined(__x86_64__) || defined(_M_X64))
@@ -115,7 +115,7 @@ extern std::atomic<simd_caps> g_simd_caps;
 // is read-back-only metadata (a caps value alone cannot unambiguously report
 // which level was requested) and never feeds the dispatch. The inline
 // per-process instance is shared by all caller-ish TUs; the writers live in
-// simd_detect.cpp and cosyvoice-simd.cpp.
+// simd-detect.cpp and cosyvoice-simd.cpp.
 // WARNING: the numeric values are part of the public C ABI -- they must stay
 // identical to the cosyvoice_simd_level_t enum in include/cosyvoice.h
 // (AUTO=0, SCALAR=1, SSE42=2, AVX=3, AVX2=4, AVX10_1_256=5, AVX512=6).
@@ -172,7 +172,7 @@ auto simd_dispatch(Args&&... args)
     // subsumes that instruction space and the tier objects are equivalent
     // (MSVC: byte-identical). Checked before AVX10.1-256 so a 512-capable part
     // is never downgraded to the 256 tier.
-    const simd_caps caps = g_simd_caps.load(std::memory_order_relaxed);
+    [[maybe_unused]] const simd_caps caps = g_simd_caps.load(std::memory_order_relaxed);
 #if defined(COSYVOICE_HAS_AVX512)
     if (caps.avx512 || caps.avx10_1_512)
         return Kernel<simd_avx512>::run(std::forward<Args>(args)...);

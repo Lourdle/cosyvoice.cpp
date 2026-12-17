@@ -3,7 +3,7 @@
 #include "cosyvoice-audio.h"
 #include "fft.h"
 #include "common.h"
-#include "simd-kernels.h"
+#include "simd/simd-kernels.h"
 
 #include <onnxruntime_cxx_api.h>
 

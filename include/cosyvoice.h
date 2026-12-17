@@ -464,7 +464,7 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
  * `AUTO` (the default) means no cap: the fastest tier the CPU supports and the
  * build includes is used. `SCALAR` disables SIMD at runtime without a rebuild.
  * Values must stay in sync with the internal `simd_level` enum in
- * src/simd-dispatch.h.
+ * src/simd/simd-dispatch.h.
  */
 typedef enum cosyvoice_simd_level
 {

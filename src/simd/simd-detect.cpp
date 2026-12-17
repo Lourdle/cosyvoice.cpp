@@ -1,11 +1,11 @@
-#include "simd-dispatch.h"
+﻿#include "simd-dispatch.h"
+#include "common.h"
 
 #include <cctype>
-#include <cstdlib>
 
 #ifdef _DEBUG
     #include <format>
-    #include "cosyvoice-internal.h"
+    #include "../cosyvoice-internal.h"
 #endif
 
 #if defined(_MSC_VER)
@@ -216,9 +216,9 @@ namespace
     {
         simd_env_initializer()
         {
-            const char* env = std::getenv("COSYVOICE_SIMD_LEVEL");
+            const auto env = get_env_var("COSYVOICE_SIMD_LEVEL");
             simd_level level;
-            if (env && simd_level_from_name(env, &level))
+            if (env && simd_level_from_name(env->c_str(), &level))
             {
                 g_simd_caps.store(simd_caps_for_level(g_simd_hw_caps, level), std::memory_order_relaxed);
                 g_simd_level.store(static_cast<uint32_t>(level), std::memory_order_relaxed);

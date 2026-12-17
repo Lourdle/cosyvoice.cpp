@@ -1,7 +1,7 @@
 ﻿#include "cosyvoice-internal.h"
 #include "cosyvoice-model.h"
 #include "cosyvoice-kv-cache.h"
-#include "simd-kernels.h"
+#include "simd/simd-kernels.h"
 
 #include <algorithm>
 #include <cstring>

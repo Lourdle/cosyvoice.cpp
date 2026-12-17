@@ -1,6 +1,6 @@
 ﻿#include "cosyvoice-memory.h"
 #include "stft.h"
-#include "simd-kernels.h"
+#include "simd/simd-kernels.h"
 
 #include <cmath>
 #include <cstring>
