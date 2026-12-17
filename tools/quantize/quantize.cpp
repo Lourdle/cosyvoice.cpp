@@ -1,8 +1,4 @@
-﻿#ifdef _MSC_VER
-    #define _CRT_SECURE_NO_WARNINGS
-#endif
-
-#include "tool_common.h"
+﻿#include "tool_common.h"
 #include "gguf_parser.h"
 #include "imatrix.h"
 
@@ -728,7 +724,7 @@ int tool_entry(int argc, char** argv)
     if (!gguf_write_to_file(output_gguf_ctx.get(), output, false))
     {
         fprintf(stderr, "Error: failed to save the output file \"%s\".\n", output);
-        fprintf(stderr, "Reason: %s\n", strerror(errno));
+        fprintf(stderr, "Reason: %s\n", format_error(errno).c_str());
         return 1;
     }
 
