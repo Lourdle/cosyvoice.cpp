@@ -70,27 +70,9 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if(WIN32)
-    # For local execution on Windows: Copy ALL required DLLs next to the binaries
-    # Note: $<TARGET_RUNTIME_DLLS:...> only works for EXECUTABLE, SHARED, or MODULE targets.
-    if(BUILD_SHARED_LIBS)
-        add_custom_command(TARGET cosyvoice POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_RUNTIME_DLLS:cosyvoice>
-                $<TARGET_FILE_DIR:cosyvoice>
-            COMMAND_EXPAND_LISTS
-        )
-    endif()
-
-    if(TARGET ffmpeg AND DEFINED FFMPEG_RUNTIME_SHARED_LIBS)
-        add_custom_command(TARGET cosyvoice POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${FFMPEG_RUNTIME_SHARED_LIBS}
-                $<TARGET_FILE_DIR:cosyvoice>
-            COMMAND_EXPAND_LISTS
-        )
-    endif()
-
-    # Windows installation of prebuilt DLLs
+    # The cosyvoice POST_BUILD DLL copies live in src/CMakeLists.txt, where the
+    # target is created (add_custom_command(TARGET ...) must be called in the
+    # target's own directory). Only installation of prebuilt DLLs belongs here.
     if(PREBUILT_SHARED_LIBS)
         install(FILES ${PREBUILT_SHARED_LIBS} DESTINATION ${CMAKE_INSTALL_BINDIR})
     endif()
