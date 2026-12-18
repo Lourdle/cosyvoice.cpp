@@ -1,5 +1,4 @@
 ﻿#include "cosyvoice-server.h"
-#include "server_common.h"
 
 #ifndef COSYVOICE_NO_AUDIO
     #include "cosyvoice-audio.h"
@@ -18,6 +17,8 @@
 import httplib;
 import nlohmann_json;
 #endif
+
+#include "server_common.h"
 
 using json = nlohmann::json;
 

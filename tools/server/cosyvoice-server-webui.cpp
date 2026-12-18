@@ -1,5 +1,4 @@
 ﻿#include "cosyvoice-server.h"
-#include "server_common.h"
 #include "resource.h"
 #include "tool_common_cosyvoice.h"
 #include "common.h"
@@ -24,6 +23,8 @@
 import nlohmann_json;
 import httplib;
 #endif
+
+#include "server_common.h"
 
 // ---------------------------------------------------------------------------
 // Helpers

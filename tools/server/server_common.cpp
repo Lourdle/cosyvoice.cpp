@@ -1,13 +1,23 @@
 ﻿#include "tool_common.h"
-#include "server_common.h"
+#include "cosyvoice-server.h"
 
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
 
 #ifndef COSYVOICE_USE_PCH
 import httplib;
 #endif
+
+#include "server_common.h"
 
 // ---------------------------------------------------------------------------
 // Level-gated logging

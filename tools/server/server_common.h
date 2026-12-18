@@ -17,8 +17,6 @@ namespace httplib { class Request; class Response; }
 #ifdef COSYVOICE_USE_PCH
 namespace httplib { class Server; }
 using Server = httplib::Server;
-#else
-class Server;
 #endif
 
 // ---------------------------------------------------------------------------
@@ -265,4 +263,7 @@ bool require_auth(const httplib::Request& req, const server_runtime& runtime, ht
 
 // Register OpenAI-compatible API routes on an existing server instance.
 // Called by both API mode and WebUI mode (when a model is loaded).
+// In module builds include the standard headers first, then `import httplib;`,
+// and only then include this header: `Server` is exported by that module, and
+// MSVC rejects redeclaring it in the global module (C7756).
 void cosyvoice_server_register_api_routes(Server& server, server_runtime& runtime);
