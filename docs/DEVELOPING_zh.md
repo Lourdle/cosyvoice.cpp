@@ -52,11 +52,14 @@ target_include_directories(my-tool PRIVATE ../include)
 - **`tool_common_cosyvoice.h`**（`tools/common/tool_common_cosyvoice.h`）：
   - 每个需要释放的 cosyvoice API 类型的 RAII 句柄：`cosyvoice_context_handle`、`cosyvoice_frontend_handle`、`cosyvoice_prompt_speech_handle`、`cosyvoice_prompt_handle`、`cosyvoice_tts_context_handle`，以及（音频支持启用时的）`audio_buffer_handle` / `cosyvoice_audio_encoder_handle`；
   - CLI 与 server 共享的参数解析器：`parse_simd_level_arg` / `simd_level_to_string` / `simd_caps_to_string`、`parse_kv_cache_type_arg` 等。
+- **`common/common.h`**（`common/`，也会被 `tool_common.h` 引入）：
+  - UTF-8/操作系统边界助手：`get_env_var`、`format_error`、`open_ifstream_utf8`、`open_ofstream_utf8`、`utf8_to_wstr`（Windows）、`file_mmap`。
 
 ## 工具代码的 UTF-8 规则
 
 - MSVC 会解析的文件（C/C++ 源码、头文件、`.rc`）在包含非 ASCII 字符时必须保存为带 BOM 的 UTF-8；MSVC 不解析的文件（CMake、Markdown、YAML）不要加 BOM。纯 ASCII 文件可加可不加。
 - 把从 `tool_entry`（或某个 cosyvoice API）收到的每个 `char*`/`std::string` 都当作 UTF-8。不要用 ANSI 代码页做任何转换。
+- 读取环境变量使用 `get_env_var()`（`common/common.h`），不要直接调用 `std::getenv()` / `GetEnvironmentVariableA()`：Windows 下它通过 `_wdupenv_s` 读取宽字符环境并将值转换为 UTF-8，因此非 ASCII 值不会损坏。变量未设置时返回 `std::nullopt`，已设置但为空时返回空字符串（只关心是否存在时用 `has_value()`）。
 - 交互式控制台输入使用 `read_line_utf8()`（`tool_common.h`），不要直接 `std::getline(std::cin, ...)`：
   - **Windows**：通过 `ReadConsoleW` 读取 UTF-16 并转换为 UTF-8；stdin 被重定向时回退到 `std::getline`（重定向输入按 UTF-8 字节处理）。
   - **POSIX**：`std::getline` 的薄封装，因为输入本就是 UTF-8。

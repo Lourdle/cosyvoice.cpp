@@ -52,11 +52,14 @@ Headers, include via `"tool_common.h"` (or `"tool_common_cosyvoice.h"` for the c
 - **`tool_common_cosyvoice.h`** (`tools/common/tool_common_cosyvoice.h`):
   - RAII handles for every cosyvoice API type that needs freeing: `cosyvoice_context_handle`, `cosyvoice_frontend_handle`, `cosyvoice_prompt_speech_handle`, `cosyvoice_prompt_handle`, `cosyvoice_tts_context_handle`, plus `audio_buffer_handle` / `cosyvoice_audio_encoder_handle` (when audio support is enabled);
   - argument parsers shared by the CLI and server: `parse_simd_level_arg` / `simd_level_to_string` / `simd_caps_to_string`, `parse_kv_cache_type_arg`, and friends.
+- **`common/common.h`** (`common/`, also pulled in by `tool_common.h`):
+  - UTF-8/OS boundary helpers: `get_env_var`, `format_error`, `open_ifstream_utf8`, `open_ofstream_utf8`, `utf8_to_wstr` (Windows), and `file_mmap`.
 
 ## UTF-8 rules for tool code
 
 - Save every file that MSVC parses (C/C++ sources, headers, `.rc`) as UTF-8 with a BOM when it contains non-ASCII characters; do not add a BOM to files MSVC never parses (CMake, Markdown, YAML). Pure-ASCII files may omit the BOM.
 - Treat every `char*`/`std::string` you receive from `tool_entry` (or a cosyvoice API) as UTF-8. Do not convert with the ANSI codepage.
+- Read environment variables with `get_env_var()` (`common/common.h`), not `std::getenv()` / `GetEnvironmentVariableA()` directly: on Windows it reads the wide environment (`_wdupenv_s`) and converts the value to UTF-8, so non-ASCII values stay valid. It returns `std::nullopt` when the variable is unset, and an empty string when it is set but empty (use `has_value()` when only presence matters).
 - Read interactive console input with `read_line_utf8()` (`tool_common.h`), not `std::getline(std::cin, ...)` directly:
   - **Windows**: reads UTF-16 via `ReadConsoleW` and converts to UTF-8; falls back to `std::getline` when stdin is redirected (redirected input is treated as UTF-8 bytes).
   - **POSIX**: a thin `std::getline` wrapper, since input is already UTF-8.
