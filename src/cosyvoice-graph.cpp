@@ -574,6 +574,12 @@ ggml_tensor* Attention::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_ten
     key = ggml_reshape_4d(ctx, key, head_dim, heads, full_seq_len, batch_size);
     value = head_view_4d(ctx, value, head_dim, heads, full_seq_len, batch_size);
 
+    // The mask rows follow the full sequence, while `cut_len` drops the leading
+    // rows from the query (they still provide K/V), so start the mask view at
+    // the first kept query row.
+    if (attn_mask && cut_len > 0)
+        attn_mask = ggml_view_2d(ctx, attn_mask, attn_mask->ne[0], attn_mask->ne[1] - cut_len, attn_mask->nb[1], attn_mask->nb[1] * cut_len);
+
     ggml_tensor* attn_output;
     query = ggml_permute(ctx, query, 0, 2, 1, 3);
     if (kv_cache)
@@ -667,7 +673,10 @@ ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* m
     if (attn_mask)
     {
         const auto seq_len = x->ne[1];
-        mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, seq_len, seq_len);
+        // ggml attention masks are [n_kv, n_q]; the key axis also spans the
+        // frames already resident in the KV cache.
+        const auto n_kv = seq_len + (kv_cache ? static_cast<int64_t>(kv_cache->cur_len) : 0);
+        mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, n_kv, seq_len);
         ggml_set_input(mask);
         *attn_mask = mask;
     }
