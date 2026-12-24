@@ -361,7 +361,11 @@ struct dit_sched_config
                     && (i == static_cast<int>(o_start) || off_group_of(i - 1) != off_group_of(i));
                 graph_config[i].store = graph_config[i].offload
                     && (i == static_cast<int>(o_end) - 1 || off_group_of(i + 1) != off_group_of(i));
-                graph_config[i].mask = static_cast<uint32_t>(i) < n_no_cache_steps && offset != 0;
+                // The reference applies the fixed 50-frame chunk mask on every
+                // streaming step, cached ones included; without it a cached step
+                // lets each query attend keys from later chunks, which the model
+                // never saw in training.
+                graph_config[i].mask = true;
                 graph_config[i].cut_len = i == n - 1 && offset == 0 ? cut_len : 0;
                 if (static_cast<uint32_t>(i) == n_no_cache_steps - 1 && offset != 0)
                     graph_config[i].cut_len = offset;
@@ -468,11 +472,43 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     auto op_caps = shared->op_caps;
     auto kv_cache = &worker->dit_kv_cache;
 
+    if (streaming)
+    {
+        const auto frames_per_token = flow.token_mel_ratio;
+        if (frames_per_token > 0 && DiT::static_chunk_size % frames_per_token == 0)
+        {
+            const auto block_tokens = DiT::static_chunk_size / frames_per_token;
+            const auto lookahead = static_cast<int64_t>(flow.pre_lookahead_layer.pre_lookahead_len);
+            const auto prompt_tokens = static_cast<int64_t>(prompt->flow_prompt_speech_tokens.second);
+            const auto encoded_tokens = prompt_tokens + static_cast<int64_t>(n_tokens) - lookahead;
+            if (!finalize)
+            {
+                // The flow decoder masks attention on the model's fixed
+                // `static_chunk_size`-frame grid, and the reference streaming loop only
+                // renders whole chunks, keeping the remaining tokens for the next round.
+                // Trim the same way: a chunk boundary inside a mask block would write
+                // half-filled K/V into the DiT KV cache and leave the cached prefix
+                // permanently offset from the mask grid.
+                const auto aligned_tokens = encoded_tokens / block_tokens * block_tokens;
+                if (aligned_tokens <= prompt_tokens
+                    || aligned_tokens * frames_per_token <= static_cast<int64_t>(worker->offset))
+                {
+                    // No complete chunk since the last render.
+                    result->data = nullptr;
+                    result->length = 0;
+                    return true;
+                }
+                n_tokens = static_cast<uint32_t>(aligned_tokens - prompt_tokens + lookahead);
+            }
+        }
+    }
+
     if (!streaming || worker->offset == 0)
     {
         kv_cache->cur_len = 0;
         worker->chunk_boundaries.clear();
         worker->flow_cache.clear();
+        worker->dit_conv_history.clear();
         worker->wav_offset = 0;
         worker->stage_chunk_index = 0;
         worker->stage_stream = {};
@@ -530,15 +566,9 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     } while (false);
     worker->stage_round.flow_encode_ms += flow_encode_mark.elapsed_ms();
 
-    dit_sched_config config(params, cut_len, streaming ? worker->offset : 0, streaming, kv_cache->can_reuse(), flow.decoder.diffusion_steps);
+    const auto stream_offset = streaming ? worker->offset : 0;
+    dit_sched_config config(params, cut_len, stream_offset, streaming, kv_cache->can_reuse(), flow.decoder.diffusion_steps);
 
-    // True when the DiT graph is fed the whole prompt+generated mel (the default
-    // path, and the first call of every path), so attention-mask indices line up
-    // with absolute mel positions. Otherwise the KV-cache path feeds only the new
-    // frames and the mask has to stay chunk-relative.
-    const bool absolute_dit_coords = !(streaming
-        && static_cast<uint32_t>(flow.decoder.diffusion_steps) == params.dit_kv_fixed_slots + params.dit_kv_offloadable_slots
-        && worker->offset != 0);
     uint32_t noise_len = static_cast<uint32_t>(ggml_nelements(ditctx.x));
     uint32_t noise_req = noise_len;
     int64_t full_len;
@@ -609,38 +639,21 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
 
         if (config[step].mask)
         {
+            // Match the reference streaming mask: fixed static chunks counted
+            // from mel position 0 (prompt included), each query attending all
+            // left context plus the whole chunk it belongs to. Row `i` of the
+            // mask is the query at absolute mel position `query_base + i`.
             const int64_t block = DiT::static_chunk_size;
-            if (absolute_dit_coords)
+            const int64_t query_base = config[step].cache_kv ? static_cast<int64_t>(kv_cache->cur_len) : 0;
+            const int64_t n_kv = attn_mask->ne[0];
+            for (int64_t i = 0; i < attn_mask->ne[1]; ++i)
             {
-                // Match the reference streaming mask: fixed static chunks counted
-                // from mel position 0 (prompt included), each query attending all
-                // left context plus the whole chunk it belongs to. Rows with a
-                // base offset (cut_len > 0) encode the query's absolute position
-                // = base + row.
-                const int64_t base = config[step].cut_len;
-                for (int64_t i = 0; i < attn_mask->ne[0]; ++i)
-                {
-                    const int64_t pos = base + i;
-                    auto block_end = (pos / block + 1) * block;
-                    if (block_end > attn_mask->ne[1]) block_end = attn_mask->ne[1];
-                    auto row = reinterpret_cast<ggml_fp16_t*>(attn_mask->data) + i * attn_mask->ne[1];
-                    for (int64_t j = 0; j < attn_mask->ne[1]; ++j)
-                        row[j] = j < block_end ? 0 : 0xFC00;
-                }
-            }
-            else
-            {
-                const auto& bounds = worker->chunk_boundaries;
-                for (int64_t i = 0; i < attn_mask->ne[0]; ++i)
-                {
-                    auto it = std::upper_bound(bounds.begin(), bounds.end(), static_cast<uint32_t>(i));
-                    int64_t block_end = it != bounds.end()
-                        ? static_cast<int64_t>(*it)
-                        : attn_mask->ne[1];
-                    auto row = reinterpret_cast<ggml_fp16_t*>(attn_mask->data) + i * attn_mask->ne[1];
-                    for (int64_t j = 0; j < attn_mask->ne[1]; ++j)
-                        row[j] = j < block_end ? 0 : 0xFC00;
-                }
+                const int64_t pos = query_base + i;
+                auto block_end = (pos / block + 1) * block;
+                if (block_end > n_kv) block_end = n_kv;
+                auto row = reinterpret_cast<ggml_fp16_t*>(attn_mask->data) + i * n_kv;
+                for (int64_t j = 0; j < n_kv; ++j)
+                    row[j] = j < block_end ? 0 : 0xFC00;
             }
         }
 
