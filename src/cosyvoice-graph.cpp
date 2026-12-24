@@ -337,15 +337,32 @@ ggml_tensor* CausalConvPositionEmbedding::build_cgraph(ggml_context* ctx, ggml_t
     return ggml_permute(ctx, x, 1, 0, 2, 3);
 }
 
-ggml_tensor* InputEmbedding::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* cond, ggml_tensor* text_embed, ggml_tensor* spks, ggml_backend_op_capabilities capabilities) const
+ggml_tensor* InputEmbedding::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* cond, ggml_tensor* text_embed, ggml_tensor* spks, ggml_backend_op_capabilities capabilities, ggml_tensor* history, ggml_tensor** projected) const
 {
     spks = ggml_repeat(ctx, spks, x);
     x = concat_tensors(ctx, std::array{ x, cond, text_embed, spks }, 0);
     x = proj.build_cgraph(ctx, x);
-    x = ggml_add(ctx,
-        ggml_cont(ctx,
-            conv_pos_embed.build_cgraph(ctx, x, capabilities)),
-        x);
+    if (projected)
+    {
+        *projected = x;
+        ggml_set_output(x);
+    }
+    if (history)
+    {
+        GGML_ASSERT(history->type == x->type);
+        GGML_ASSERT(history->ne[0] == x->ne[0] && history->ne[2] == x->ne[2] && history->ne[3] == x->ne[3]);
+        const auto history_len = history->ne[1];
+        auto with_history = concat_tensors(ctx, std::array{ history, x }, 1);
+        auto emb = ggml_cont(ctx, conv_pos_embed.build_cgraph(ctx, with_history, capabilities));
+        emb = ggml_view_4d(ctx, emb, emb->ne[0], emb->ne[1] - history_len, emb->ne[2], emb->ne[3],
+            emb->nb[1], emb->nb[2], emb->nb[3], emb->nb[1] * history_len);
+        x = ggml_add(ctx, emb, x);
+    }
+    else
+        x = ggml_add(ctx,
+            ggml_cont(ctx,
+                conv_pos_embed.build_cgraph(ctx, x, capabilities)),
+            x);
     return x;
 }
 
@@ -659,10 +676,10 @@ ggml_tensor* AdaLayerNorm_Final::build_cgraph(ggml_context* ctx, ggml_tensor* x,
     return x;
 }
 
-ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* mu, ggml_tensor* t, ggml_tensor* spks, ggml_tensor* cond, int64_t cut_len, ggml_tensor*& ref_position_ids, ggml_backend_op_capabilities capabilities, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_cgraph* gf) const
+ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* mu, ggml_tensor* t, ggml_tensor* spks, ggml_tensor* cond, int64_t cut_len, ggml_tensor*& ref_position_ids, ggml_backend_op_capabilities capabilities, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_cgraph* gf, ggml_tensor* history, ggml_tensor** projected) const
 {
     t = ggml_silu(ctx, time_embed.build_cgraph(ctx, t));
-    x = input_embed.build_cgraph(ctx, x, cond, mu, spks, capabilities);
+    x = input_embed.build_cgraph(ctx, x, cond, mu, spks, capabilities, history, projected);
 
     ggml_tensor* position_ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, x->ne[1], x->ne[2]);
     ggml_set_input(position_ids);
@@ -694,6 +711,9 @@ ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* m
 
 CausalConditionalCFM::DiTContext CausalConditionalCFM::prepare_context(ggml_context* ctx, ggml_tensor* mu, ggml_tensor* spks, ggml_tensor* cond) const
 {
+    const auto& input_embed = estimator.input_embed;
+    const auto history_len = input_embed.conv_pos_embed.conv1.weight->ne[0] - 1
+        + input_embed.conv_pos_embed.conv2.weight->ne[0] - 1;
     DiTContext ditctx{
         .x = ggml_new_tensor_2d(
         ctx,
@@ -703,7 +723,8 @@ CausalConditionalCFM::DiTContext CausalConditionalCFM::prepare_context(ggml_cont
         .mu_in = ggml_pad(ctx, mu, 0, 0, 1, 0),
 
         .spks_in = ggml_pad(ctx, spks, 0, 0, 1, 0),
-        .cond_in = ggml_pad(ctx, cond, 0, 0, 1, 0)
+        .cond_in = ggml_pad(ctx, cond, 0, 0, 1, 0),
+        .history = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, input_embed.proj.weight->ne[1], history_len, 2)
     };
 
     return ditctx;
@@ -723,7 +744,7 @@ std::array<float, 2> CausalConditionalCFM::get_t_and_dt(int step) const
     return { t, dt };
 }
 
-ggml_tensor* CausalConditionalCFM::build_cgraph_one_step(ggml_context* ctx, const DiTContext& ditctx, int step, ggml_backend_op_capabilities capabilities, int64_t cut_len, ggml_tensor*& t_tensor, ggml_tensor*& position_ids, ggml_cgraph* gf, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask) const
+ggml_tensor* CausalConditionalCFM::build_cgraph_one_step(ggml_context* ctx, const DiTContext& ditctx, int step, ggml_backend_op_capabilities capabilities, int64_t cut_len, ggml_tensor*& t_tensor, ggml_tensor*& position_ids, ggml_cgraph* gf, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_tensor* history, ggml_tensor** projected) const
 {
     auto x = ditctx.x;
     auto [t, dt] = get_t_and_dt(step);
@@ -744,7 +765,9 @@ ggml_tensor* CausalConditionalCFM::build_cgraph_one_step(ggml_context* ctx, cons
             capabilities,
             kv_cache,
             attn_mask,
-            gf),
+            gf,
+            history,
+            projected),
         2);
 
     cfg_dphi_dt->nb[3] = dphi_dt->nb[3] = dphi_dt->nb[2];
