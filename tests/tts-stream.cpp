@@ -25,6 +25,7 @@
 #include "cosyvoice.h"
 #include "cosyvoice-lowlevel.h"
 #include "tool_common.h"
+#include "common.h"
 #include <ggml-backend.h>
 
 #include <algorithm>
@@ -34,6 +35,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace
@@ -61,6 +63,48 @@ bool parse(const char* s, T& out)
     if (!s || !s[0]) return false;
     std::from_chars(s, s + strlen(s), out);
     return true;
+}
+
+void apply_env_uint(const char* name, uint32_t& out)
+{
+    const auto value = get_env_var(name);
+    if (!value)
+        return;
+
+    uint32_t parsed = 0;
+    const auto* begin = value->data();
+    const auto* end = begin + value->size();
+    const auto [ptr, ec] = std::from_chars(begin, end, parsed);
+    if (ec != std::errc{} || ptr != end)
+    {
+        std::fprintf(stderr, "warning: ignoring invalid %s=%s\n", name, value->c_str());
+        return;
+    }
+    out = parsed;
+}
+
+void apply_env_kv_type(const char* name, cosyvoice_kv_cache_type_t& out)
+{
+    const auto value = get_env_var(name);
+    if (!value)
+        return;
+
+    cosyvoice_kv_cache_type_t type = COSYVOICE_KV_CACHE_TYPE_COUNT;
+    if (*value == "f32") type = COSYVOICE_KV_CACHE_TYPE_F32;
+    else if (*value == "f16") type = COSYVOICE_KV_CACHE_TYPE_F16;
+    else if (*value == "bf16") type = COSYVOICE_KV_CACHE_TYPE_BF16;
+    else if (*value == "q8_0") type = COSYVOICE_KV_CACHE_TYPE_Q8_0;
+    else if (*value == "q5_1") type = COSYVOICE_KV_CACHE_TYPE_Q5_1;
+    else if (*value == "q5_0") type = COSYVOICE_KV_CACHE_TYPE_Q5_0;
+    else if (*value == "q4_1") type = COSYVOICE_KV_CACHE_TYPE_Q4_1;
+    else if (*value == "q4_0") type = COSYVOICE_KV_CACHE_TYPE_Q4_0;
+
+    if (type == COSYVOICE_KV_CACHE_TYPE_COUNT)
+    {
+        std::fprintf(stderr, "warning: ignoring invalid %s=%s\n", name, value->c_str());
+        return;
+    }
+    out = COSYVOICE_MAKE_SEPARATE_KV_CACHE(type, type, type);
 }
 
 bool eq(const char* s, const char* token)
@@ -145,14 +189,20 @@ int tool_entry(int argc, char** argv)
         return 2;
     }
 
-    cosyvoice_model_params_t params_v4 = {};
-    cosyvoice_init_default_model_params(&params_v4, sizeof(params_v4));
-    params_v4.dit_allow_kv_cache_fallback = true;
-    params_v4.inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;
-    params_v4.diffusion_steps = opt.diffusion_steps;
-    params_v4.strict_seed_mode = true;
-    params_v4.seed = opt.seed;
-    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params_v4, sizeof(params_v4), backend, opt.threads);
+    cosyvoice_model_params_t params = {};
+    cosyvoice_init_default_model_params(&params, sizeof(params));
+    params.dit_allow_kv_cache_fallback = true;
+    apply_env_uint("COSYVOICE_TEST_DIT_KV_FIXED", params.dit_kv_fixed_slots);
+    apply_env_uint("COSYVOICE_TEST_DIT_KV_OFFLOAD", params.dit_kv_offloadable_slots);
+    apply_env_uint("COSYVOICE_TEST_DIT_KV_ACTUAL_FIXED", params.dit_kv_actual_fixed_slots);
+    apply_env_uint("COSYVOICE_TEST_DIT_KV_ACTUAL_OFFLOAD", params.dit_kv_actual_offloadable_slots);
+    apply_env_uint("COSYVOICE_TEST_DIT_KV_LEN", params.dit_kv_cache_length);
+    apply_env_kv_type("COSYVOICE_TEST_DIT_KV_TYPE", params.dit_kv_cache_type);
+    params.inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;
+    params.diffusion_steps = opt.diffusion_steps;
+    params.strict_seed_mode = true;
+    params.seed = opt.seed;
+    const cosyvoice_context_t ctx = cosyvoice_load_model_ext(opt.model, &params, sizeof(params), backend, opt.threads);
     if (!ctx)
     {
         std::fprintf(stderr, "failed to load %s\n", opt.model);

@@ -116,8 +116,18 @@ struct cosyvoice_worker_context
     // reference implementation, and crops away the already-emitted prefix at
     // this sample offset before handing the result to the caller.
     uint32_t wav_offset{0};
+    // Streaming HiFT re-renders the accumulated mel and leaves a short tail
+    // uncommitted (see token2wav_ext); the committed audio is copied here so it
+    // stays valid after the scheduler reuses the graph buffers.
+    std::vector<float> hift_output;
     vector<uint32_t> chunk_boundaries;
     uint32_t offset{0};
+    // Cached DiT steps only feed the new frames to the graph, but the causal
+    // position embedding also needs the last frames of the previous chunk.
+    // One flat entry per KV cache group (offload group or fixed physical slot),
+    // holding the projected input features of the frames that precede the
+    // next chunk.
+    std::vector<float> dit_conv_history;
 
     // Stage diagnostics (COSYVOICE_STAGE_TIMING): per-round values are reset at
     // the start of every LLM job and printed after the vocoder; `stage_stream`
