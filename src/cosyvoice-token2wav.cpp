@@ -587,7 +587,15 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
 
         const auto chunk_len = full_len - (worker->chunk_boundaries.size() > 1 ? worker->chunk_boundaries.rbegin()[1] : 0);
         if (kv_cache->cur_len + chunk_len >= params.dit_kv_cache_length)
-            kv_cache->cur_len = params.dit_kv_cache_length - chunk_len;
+        {
+            // Keep the cached prefix on the mask grid: a shift inside a block
+            // would mix frames from different blocks under one mask row.
+            const auto block = static_cast<uint32_t>(DiT::static_chunk_size);
+            const auto room = chunk_len < params.dit_kv_cache_length
+                ? params.dit_kv_cache_length - chunk_len
+                : 0;
+            kv_cache->cur_len = room / block * block;
+        }
     }
     else
         full_len = seq_len;
