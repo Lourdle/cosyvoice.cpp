@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <span>
 #include <vector>
 
@@ -980,8 +979,6 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     ggml_backend_sched_reset(sched.get());
     gf = new_cgraph(ctx0.get());
 
-    ggml_tensor* mel_tensor = speech_feat;
-
     speech_feat = ggml_permute(ctx0.get(), speech_feat, 1, 0, 2, 3);
     if (auto ne0 = static_cast<int64_t>(speech_feat->ne[0] / speed); ne0 != speech_feat->ne[0])
         speech_feat = ggml_interpolate(ctx0.get(), speech_feat,
@@ -1046,34 +1043,6 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     shared->noise_callback(COSYVOICE_NOISE_CALLBACK_STAGE_AFTER_HIFT, noise_req, noise_buffer, shared->noise_callback_ctx);
     worker->wav_offset += result->length;
     worker->stage_round.hift_ms += hift_mark.elapsed_ms();
-
-    static const bool log_phase = get_env_var("COSYVOICE_HIFT_PHASE_LOG").has_value();
-    if (log_phase && streaming)
-    {
-        const auto buf = format_pooled(
-            "hift: prompt_frames={} input_frames={} new_frames={} cache_frames={} emitted_frames={} emitted_total={}\n",
-            prompt->prompt_speech_feat.shape[0],
-            speech_feat->ne[0], mel_new_frames, cache_length,
-            result->length / hift.scale_factor, worker->wav_offset);
-        cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_INFO, buf.c_str());
-    }
-
-    // Debug aid: append this call's new mel frames so the chunked mel sequence
-    // can be checked for continuity across streaming joins.
-    static const auto dump_mel_path = get_env_var("COSYVOICE_DUMP_MEL");
-    if (dump_mel_path && mel_tensor)
-    {
-        const auto dim = mel_tensor->ne[0];
-        const auto total = mel_tensor->ne[1];
-        const auto n_new = std::min(mel_new_frames, total);
-        std::vector<float> buffer(static_cast<size_t>(n_new * dim));
-        ggml_backend_tensor_get(mel_tensor, buffer.data(),
-            static_cast<size_t>((total - n_new) * dim) * sizeof(float), buffer.size() * sizeof(float));
-        const uint32_t header[2] = { static_cast<uint32_t>(n_new), static_cast<uint32_t>(dim) };
-        auto out = open_ofstream_utf8(dump_mel_path->c_str(), std::ios::binary | std::ios::app);
-        out.write(reinterpret_cast<const char*>(header), sizeof(header));
-        out.write(reinterpret_cast<const char*>(buffer.data()), static_cast<std::streamsize>(buffer.size() * sizeof(float)));
-    }
 
     stage_timing_print(worker, cv3_worker, streaming, finalize);
 
