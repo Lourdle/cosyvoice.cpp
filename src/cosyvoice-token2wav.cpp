@@ -992,7 +992,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     // zero and continues the previous chunks' phase by construction — the
     // reference implementation relies on the same property.
     //
-    // A non-finalized HiFT graph trims its causal overlap from both ends, so it
+    // A non-finalized HiFT graph trims its causal overlap from the end, so it
     // needs at least one full overlap window of mel. Shorter chunks keep their
     // mel cached and emit nothing; the next chunk re-renders from the origin.
     if (streaming && !finalize && speech_feat->ne[0] < shared->hift_overlap)
@@ -1034,14 +1034,52 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     noise_buffer = shared->noise_callback(COSYVOICE_NOISE_CALLBACK_STAGE_BEFORE_HIFT, noise_req, nullptr, shared->noise_callback_ctx);
     ggml_backend_tensor_set_async(backend.get(), noise, noise_buffer + noise_req - noise_len, 0, noise->nb[2]);
 
-    // The graph renders every sample of the accumulated mel again; crop away
-    // the prefix previous chunks already emitted.
-    result->data = reinterpret_cast<float*>(generated_speech->data) + worker->wav_offset;
-    result->length = worker->wav_offset < generated_speech->ne[0]
-        ? static_cast<uint32_t>(generated_speech->ne[0] - worker->wav_offset) : 0;
+    const auto render_len = static_cast<uint32_t>(generated_speech->ne[0]);
     worker->status = ggml_backend_sched_graph_compute(sched.get(), gf);
     shared->noise_callback(COSYVOICE_NOISE_CALLBACK_STAGE_AFTER_HIFT, noise_req, noise_buffer, shared->noise_callback_ctx);
-    worker->wav_offset += result->length;
+
+    if (worker->status != GGML_STATUS_SUCCESS)
+        return false;
+
+    if (streaming)
+    {
+        // Every chunk re-renders the accumulated mel. The same samples can come
+        // out differently because the CUDA GEMM kernels are chosen from the
+        // sequence length, and the vocoder amplifies that difference over the
+        // last frames of the rendered prefix. Leave a short tail of every
+        // non-final render uncommitted and take it from the next render, whose
+        // prefix is still numerically close there. The join then sits between
+        // two consecutive samples of nearly identical renders instead of
+        // switching inside the divergent tail. The final call holds nothing and
+        // flushes the tail.
+        const auto& source = reinterpret_cast<const float*>(generated_speech->data);
+        const uint32_t emitted = worker->wav_offset;
+        if (render_len <= emitted)
+        {
+            result->data = nullptr;
+            result->length = 0;
+            worker->wav_offset = std::max(worker->wav_offset, render_len);
+            return true;
+        }
+
+        // 10 frames (200 ms) is longer than the vocoder's 8-frame causal
+        // overlap, so the join lands before the tail where the two renders
+        // diverge.
+        constexpr uint32_t hold_frames = 10;
+        const uint32_t hold = finalize ? 0
+            : std::min(static_cast<uint32_t>(hift.scale_factor) * hold_frames, render_len - emitted);
+        const uint32_t out_len = render_len - emitted - hold;
+        worker->hift_output.assign(source + emitted, source + render_len - hold);
+        worker->wav_offset = render_len - hold;
+        result->data = worker->hift_output.data();
+        result->length = out_len;
+    }
+    else
+    {
+        result->data = reinterpret_cast<float*>(generated_speech->data) + worker->wav_offset;
+        result->length = worker->wav_offset < render_len ? render_len - worker->wav_offset : 0;
+        worker->wav_offset += result->length;
+    }
     worker->stage_round.hift_ms += hift_mark.elapsed_ms();
 
     stage_timing_print(worker, cv3_worker, streaming, finalize);
