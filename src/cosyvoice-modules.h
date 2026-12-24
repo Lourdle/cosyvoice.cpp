@@ -77,7 +77,7 @@ struct InputEmbedding
 
     void OnLoad(gguf_loader& loader, std::string_view prefix);
 
-    ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* cond, ggml_tensor* text_embed, ggml_tensor* spks, ggml_backend_op_capabilities capabilities) const;
+    ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* cond, ggml_tensor* text_embed, ggml_tensor* spks, ggml_backend_op_capabilities capabilities, ggml_tensor* history = nullptr, ggml_tensor** projected = nullptr) const;
 };
 
 struct SinusPositionEmbedding
@@ -223,7 +223,7 @@ struct DiT
 
     void OnLoad(gguf_loader& loader, std::string_view prefix);
 
-    ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* mu, ggml_tensor* t, ggml_tensor* spks, ggml_tensor* cond, int64_t cut_len, ggml_tensor*& position_ids, ggml_backend_op_capabilities capabilities, cosyvoice_kv_cache* kv_cache, ggml_tensor** ref_attn_mask, ggml_cgraph* gf) const;
+    ggml_tensor* build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* mu, ggml_tensor* t, ggml_tensor* spks, ggml_tensor* cond, int64_t cut_len, ggml_tensor*& position_ids, ggml_backend_op_capabilities capabilities, cosyvoice_kv_cache* kv_cache, ggml_tensor** ref_attn_mask, ggml_cgraph* gf, ggml_tensor* history = nullptr, ggml_tensor** projected = nullptr) const;
 };
 
 struct CausalConditionalCFM
@@ -244,11 +244,12 @@ struct CausalConditionalCFM
         ggml_tensor* mu_in;
         ggml_tensor* spks_in;
         ggml_tensor* cond_in;
+        ggml_tensor* history;
     };
 
     DiTContext prepare_context(ggml_context* ctx, ggml_tensor* mu, ggml_tensor* spks, ggml_tensor* cond) const;
     std::array<float, 2> get_t_and_dt(int step) const;
-    ggml_tensor* build_cgraph_one_step(ggml_context* ctx, const DiTContext& ditctx, int step, ggml_backend_op_capabilities capabilities, int64_t cut_len, ggml_tensor*& t_tensor, ggml_tensor*& position_ids, ggml_cgraph* gf, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask) const;
+    ggml_tensor* build_cgraph_one_step(ggml_context* ctx, const DiTContext& ditctx, int step, ggml_backend_op_capabilities capabilities, int64_t cut_len, ggml_tensor*& t_tensor, ggml_tensor*& position_ids, ggml_cgraph* gf, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_tensor* history = nullptr, ggml_tensor** projected = nullptr) const;
 };
 
 struct PreLookaheadLayer

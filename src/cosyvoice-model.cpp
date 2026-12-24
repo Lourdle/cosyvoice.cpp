@@ -316,7 +316,9 @@ void cosyvoice_model_3::reset_shared_buffer(ggml_backend_buffer* new_buffer)
 }
 
 cosyvoice_3_worker_context::cosyvoice_3_worker_context() :
-    ctx1(ggml_init(ggml_init_params{ .mem_size = ggml_tensor_overhead() * 4, .no_alloc = true })) {}
+    // One tensor per DiT context field (x, mu_in, spks_in, cond_in, history);
+    // the vocoder phase reuses the context after a reset for its mel tensor.
+    ctx1(ggml_init(ggml_init_params{ .mem_size = ggml_tensor_overhead() * 5, .no_alloc = true })) {}
 
 cosyvoice_model_3::cosyvoice_model_3(ggml_backend_t backend, const cosyvoice_model_params_t& params)
     : cosyvoice_model(backend, params), cv3_shared(new cosyvoice_model_3_shared), cv3_workers(new cosyvoice_3_worker_context[params.n_workers]())

@@ -118,6 +118,12 @@ struct cosyvoice_worker_context
     uint32_t wav_offset{0};
     vector<uint32_t> chunk_boundaries;
     uint32_t offset{0};
+    // Cached DiT steps only feed the new frames to the graph, but the causal
+    // position embedding also needs the last frames of the previous chunk.
+    // One flat entry per KV cache group (offload group or fixed physical slot),
+    // holding the projected input features of the frames that precede the
+    // next chunk.
+    std::vector<float> dit_conv_history;
 
     // Stage diagnostics (COSYVOICE_STAGE_TIMING): per-round values are reset at
     // the start of every LLM job and printed after the vocoder; `stage_stream`

@@ -171,7 +171,7 @@ bool cosyvoice_model_3::reserve_token2wav_sched(uint32_t frames)
         // The intermediate buffer starts with the DiT context region; mirror
         // the aligned placement the runtime does when reusing the buffer.
         size_t ctx_need = 0;
-        for (auto tensor : { ditctx.x, ditctx.mu_in, ditctx.spks_in, ditctx.cond_in })
+        for (auto tensor : { ditctx.x, ditctx.mu_in, ditctx.spks_in, ditctx.cond_in, ditctx.history })
             ctx_need += get_aligned_size(ggml_backend_buft_get_alloc_size(buft, tensor), alignment);
         ditctx_need = std::max(ditctx_need, ctx_need);
 
@@ -181,7 +181,8 @@ bool cosyvoice_model_3::reserve_token2wav_sched(uint32_t frames)
         ggml_tensor* attn_mask = nullptr;
         auto feat = flow.decoder.build_cgraph_one_step(
             ctx, ditctx, 1, shared->op_caps, variant.step_cut, t_leaf, position_ids, gf,
-            nullptr, variant.mask ? &attn_mask : nullptr);
+            nullptr, variant.mask ? &attn_mask : nullptr,
+            variant.streaming ? ditctx.history : nullptr, nullptr);
         ggml_build_forward_expand(gf, feat);
         set_graph_backends(gf, sched, backend, cpu_backend, shared->op_caps);
 
@@ -376,6 +377,27 @@ struct dit_sched_config
         }
     }
 };
+
+// Cached steps of the same physical slot/offload group share one KV prefix, so
+// they also share the convolution history that precedes the next chunk.
+static int dit_history_group(const dit_sched_config& config, int step, uint32_t n_actual_offloadable)
+{
+    if (config[step].offload)
+        return config[step].off_group;
+    if (config[step].cache_kv)
+        return static_cast<int>(n_actual_offloadable) + config[step].phys_slot;
+    return -1;
+}
+
+static bool dit_history_group_end(const dit_sched_config& config, int step, uint32_t n_actual_offloadable)
+{
+    const auto group = dit_history_group(config, step, n_actual_offloadable);
+    if (group < 0)
+        return false;
+    if (step + 1 == config.n)
+        return true;
+    return dit_history_group(config, step + 1, n_actual_offloadable) != group;
+}
 
 static void stage_timing_token2wav_realloc(cosyvoice_worker_context* worker, const char* reason, size_t before, size_t after)
 {
@@ -610,6 +632,72 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     ggml_tensor* t_leaf;
     ggml_tensor* position_ids;
     ggml_tensor* attn_mask;
+    ggml_tensor* projected = nullptr;
+
+    const auto history_hidden = static_cast<size_t>(ditctx.history->ne[0]);
+    const auto history_frames = static_cast<size_t>(ditctx.history->ne[1]);
+    const auto history_batch = static_cast<size_t>(ditctx.history->ne[2]);
+    const auto history_count = history_hidden * history_frames * history_batch;
+
+    size_t history_slots = 0;
+    for (int step = 0; step != config.n; ++step)
+    {
+        const auto group = dit_history_group(config, step, params.dit_kv_actual_offloadable_slots);
+        if (group >= 0)
+            history_slots = std::max(history_slots, static_cast<size_t>(group + 1));
+    }
+    const auto history_total = history_slots * history_count;
+    if (stream_offset == 0)
+        worker->dit_conv_history.assign(history_total, 0.f);
+    else if (worker->dit_conv_history.size() != history_total)
+        worker->dit_conv_history.resize(history_total, 0.f);
+
+    const auto use_history = [&](int step)
+    {
+        return config[step].cache_kv && stream_offset != 0;
+    };
+    const auto history_group = [&](int step)
+    {
+        return dit_history_group(config, step, params.dit_kv_actual_offloadable_slots);
+    };
+    auto history_slot = [&](int group) -> float*
+    {
+        GGML_ASSERT(group >= 0 && static_cast<size_t>(group + 1) * history_count <= worker->dit_conv_history.size());
+        return worker->dit_conv_history.data() + static_cast<size_t>(group) * history_count;
+    };
+    const auto upload_history = [&](int step)
+    {
+        if (!use_history(step))
+            return;
+        auto* history = history_slot(history_group(step));
+        ggml_backend_tensor_set_async(backend.get(), ditctx.history, history, 0, history_count * sizeof(float));
+    };
+    const auto update_history = [&](int step)
+    {
+        if (!dit_history_group_end(config, step, params.dit_kv_actual_offloadable_slots))
+            return;
+        GGML_ASSERT(projected != nullptr);
+        const auto rows = static_cast<size_t>(projected->ne[1]);
+        const auto current_count = history_hidden * rows * history_batch;
+        std::vector<float> current(current_count);
+        ggml_backend_tensor_get(projected, current.data(), 0, current_count * sizeof(float));
+
+        auto* history = history_slot(history_group(step));
+        for (size_t b = 0; b != history_batch; ++b)
+        {
+            auto dst = history + b * history_hidden * history_frames;
+            auto src = current.data() + b * history_hidden * rows;
+            if (rows >= history_frames)
+                memcpy(dst, src + (rows - history_frames) * history_hidden, history_frames * history_hidden * sizeof(float));
+            else
+            {
+                const auto shift = history_frames - rows;
+                memmove(dst, dst + rows * history_hidden, shift * history_hidden * sizeof(float));
+                memcpy(dst + shift * history_hidden, src, rows * history_hidden * sizeof(float));
+            }
+        }
+    };
+
     // The first flow step is fused with the flow encoder, so it can only be
     // cancelled, not skipped.
     if (!invoke_stage_callback(COSYVOICE_STAGE_FLOW_STEP, 0))
@@ -620,7 +708,8 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     if (config[0].cache_kv)
         kv_cache->bind_slot(config[0].phys_slot);
     const stage_mark dit_build_mark;
-    auto feat = flow.decoder.build_cgraph_one_step(ctx0.get(), ditctx, 1, op_caps, config[0].cut_len, t_leaf, position_ids, gf, config[0].cache_kv ? kv_cache : nullptr, config[0].mask ? &attn_mask : nullptr);
+    auto feat = flow.decoder.build_cgraph_one_step(ctx0.get(), ditctx, 1, op_caps, config[0].cut_len, t_leaf, position_ids, gf, config[0].cache_kv ? kv_cache : nullptr, config[0].mask ? &attn_mask : nullptr,
+        use_history(0) ? ditctx.history : nullptr, config[0].cache_kv ? &projected : nullptr);
     ggml_build_forward_expand(gf, feat);
     set_graph_backends(gf, sched.get(), backend.get(), cpu_backend.get(), op_caps);
     ggml_backend_sched_synchronize(sched.get());
@@ -687,6 +776,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     };
 
     if (!load_kv(0)) return false;
+    upload_history(0);
 
     const stage_mark dit_compute_mark;
     worker->status = ggml_backend_sched_graph_compute(sched.get(), gf);
@@ -696,6 +786,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
         llm_set_kv_cache_len(0);
     if (worker->status != GGML_STATUS_SUCCESS)
         return false;
+    update_history(0);
 
     auto stage_compute_after = [&](int step) -> bool
     {
@@ -784,7 +875,9 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
 
             const stage_mark step_build_mark;
             gf = new_cgraph(ctx0.get());
-            feat = flow.decoder.build_cgraph_one_step(ctx0.get(), ditctx, step + 1, op_caps, config[step].cut_len, t_leaf, position_ids, gf, config[step].cache_kv ? kv_cache : nullptr, config[step].mask ? &attn_mask : nullptr);
+            projected = nullptr;
+            feat = flow.decoder.build_cgraph_one_step(ctx0.get(), ditctx, step + 1, op_caps, config[step].cut_len, t_leaf, position_ids, gf, config[step].cache_kv ? kv_cache : nullptr, config[step].mask ? &attn_mask : nullptr,
+                use_history(step) ? ditctx.history : nullptr, config[step].cache_kv ? &projected : nullptr);
             ggml_build_forward_expand(gf, feat);
             set_graph_backends(gf, sched.get(), backend.get(), cpu_backend.get(), op_caps);
             if (!ggml_backend_sched_alloc_graph(sched.get(), gf))
@@ -810,10 +903,12 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
         }
 
         const stage_mark step_compute_mark;
+        upload_history(step);
         worker->status = ggml_backend_sched_graph_compute(sched.get(), gf);
         worker->stage_round.dit_compute_ms += step_compute_mark.elapsed_ms();
         if (worker->status != GGML_STATUS_SUCCESS)
             return false;
+        update_history(step);
 
         if (!stage_compute_after(step)) return false;
     }
