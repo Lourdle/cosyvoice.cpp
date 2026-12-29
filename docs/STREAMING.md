@@ -8,6 +8,8 @@ Streaming is enabled via `--stream` flag on CLI/server. Chunk granularity is con
 
 With very small `--chunk-tokens` values, the HiFT vocoder needs at least one full overlap window of mel frames before it can emit audio. Shorter chunks are kept in the streaming cache and rendered with the next chunk, so the first callback can arrive a little later while the output stays continuous.
 
+Between non-final renders the streaming HiFT path holds the last 10 mel frames in a worker buffer and flushes them on finalize. Re-rendering the accumulated mel can diverge numerically at the tail, so holding those frames back makes chunk joins land in the stable prefix instead of the divergent tail.
+
 ## DiT KV Cache
 
 Each chunk runs the DiT's diffusion steps (10 by default) — without caching, every step of every new chunk recomputes attention over the whole sequence emitted so far. The **DiT KV cache** keeps the attention key/values of already-emitted positions **per diffusion step** (each step has its own cache slot), so a new chunk only computes its fresh positions: every cached position is processed once per step, then reused by all later chunks.
@@ -30,7 +32,7 @@ Slots fall into three categories:
 
 Adjacent steps can also **share** one physical cache via `--dit-kv-actual-fixed-slots` / `--dit-kv-actual-offloadable-slots`: the fixed and offloadable steps are each partitioned into that many groups, one device slot / CPU buffer per group, so the cache shrinks to `actual / nominal` of its size. Steps inside a group read the history last written by the group (a small approximation), and CPU round-trips happen once per group instead of per step.
 
-The cache is large, so the default is 0 slots (all 10 steps fully recomputed). When enabled and the sequence exceeds the configured cache length, some positions are discarded — inference continues normally but output quality may degrade. Offloadable slots transfer data between device and CPU, which may not improve speed and can be slower than full recomputation depending on bandwidth.
+The cache is large, so the default is 0 slots (all 10 steps fully recomputed). When enabled and the sequence exceeds the configured cache length, some positions are discarded — inference continues normally but output quality may degrade. Truncation is rounded to a 50-frame mask block boundary, and streaming chunks are aligned to complete mask blocks, so cached attention rows stay on the mask grid. Cached steps also retain the `conv_pos_embed` convolution history from the preceding chunk for each physical cache group, so causal convolution is continuous across chunk boundaries. Offloadable slots transfer data between device and CPU, which may not improve speed and can be slower than full recomputation depending on bandwidth.
 
 ### Configuration
 

@@ -1253,7 +1253,7 @@ See [STREAMING.md — DiT KV Cache](STREAMING.md#dit-kv-cache) for a user-facing
 
 **Normalization and clamping.** At load time a single offloadable slot (`offloadable == 1`) is converted to a fixed slot (`fixed++, offloadable = 0`), and both counts are clamped so `fixed ≤ diffusion_steps` and `fixed + offloadable ≤ diffusion_steps`. The physical counts are then clamped to `[1, fixed]` / `[1, offloadable]` (`0` keeps the nominal count, i.e. no sharing). The builder also allocates `actual_offloadable` CPU-safe KV buffers used to round-trip offloaded state.
 
-**Cache length.** `dit_kv_cache_length` caps the max sequence positions retained per slot. When the stream exceeds it, part of the context is discarded — inference continues normally and never crashes, but audio quality may degrade.
+**Cache length.** `dit_kv_cache_length` caps the max sequence positions retained per slot. When the stream exceeds it, part of the context is discarded — inference continues normally and never crashes, but audio quality may degrade. The retained length is aligned to the 50-frame streaming mask block so cached attention rows stay on the mask grid, and cached steps carry the `conv_pos_embed` history from the preceding chunk per physical cache group.
 
 ## cosyvoice_context_params_v4_t
 

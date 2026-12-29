@@ -204,6 +204,24 @@ saved <prefix>_stream.wav / <prefix>_ns.wav
   attends over chunks while streaming), so this is a regression baseline rather
   than a pass/fail threshold.
 
+### DiT KV cache overrides
+
+These opt-in environment variables override the DiT KV cache settings for a
+single `test-tts-stream` run without changing model defaults:
+
+| Variable | Field |
+|---|---|
+| `COSYVOICE_TEST_DIT_KV_FIXED` | `dit_kv_fixed_slots` |
+| `COSYVOICE_TEST_DIT_KV_OFFLOAD` | `dit_kv_offloadable_slots` |
+| `COSYVOICE_TEST_DIT_KV_ACTUAL_FIXED` | `dit_kv_actual_fixed_slots` |
+| `COSYVOICE_TEST_DIT_KV_ACTUAL_OFFLOAD` | `dit_kv_actual_offloadable_slots` |
+| `COSYVOICE_TEST_DIT_KV_LEN` | `dit_kv_cache_length` |
+| `COSYVOICE_TEST_DIT_KV_TYPE` | `dit_kv_cache_type` (single type only: `f32`, `f16`, `bf16`, `q8_0`, `q5_1`, `q5_0`, `q4_1`, `q4_0`) |
+
+Values are read with `get_env_var()` and parsed with `std::from_chars`; unset
+variables keep the default, and invalid values are ignored with a warning. The
+non-streaming reference does not use the DiT KV cache.
+
 ### Examples
 
 ```sh

@@ -1235,7 +1235,7 @@ struct cosyvoice_context_params_v3_cpp : cosyvoice_context_params_v2_cpp
 
 **归一化与裁剪。** 加载时若只有一个可卸载槽位（`offloadable == 1`），会转为固定槽位（`fixed++`、`offloadable = 0`）；名义槽位数先被裁剪，保证 `fixed ≤ diffusion_steps` 且 `fixed + offloadable ≤ diffusion_steps`；随后物理槽位数裁剪到 `[1, fixed]` / `[1, offloadable]`（`0` 表示不共享，取名义值）。构建器还会为 `actual_offloadable` 分配对应的 CPU KV 缓冲区，用于往返卸载状态。
 
-**缓存长度。** `dit_kv_cache_length` 限制每个槽位保留的最大序列位置数。流式长度超过该值时只直接截断长度、丢弃后面的部分上下文——推理不会崩溃，但音频质量可能下降。
+**缓存长度。** `dit_kv_cache_length` 限制每个槽位保留的最大序列位置数。流式长度超过该值时，部分上下文会被丢弃——推理不会崩溃，但音频质量可能下降。保留长度按 50 帧流式 mask 块对齐，确保缓存中的注意力行始终落在 mask 网格上；缓存步还会按物理缓存分组保留前一个 chunk 的 `conv_pos_embed` 历史。
 
 ## cosyvoice_context_params_v4_t
 
