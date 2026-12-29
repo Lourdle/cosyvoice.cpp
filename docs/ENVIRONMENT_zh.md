@@ -10,8 +10,6 @@
 | `COSYVOICE_LLM_WEIGHT_FUSION` | 模型加载时 | 融合兼容的 LLM q/k/v 与 gate/up 权重为更大矩阵（0 关闭） |
 | `COSYVOICE_DIT_WEIGHT_FUSION` | 模型加载时 | 融合兼容的 DiT attention q/k/v 权重为更大矩阵（0 关闭） |
 | `COSYVOICE_LOG_VERBOSE` | 日志 | 在 Release 构建中输出 INFO/DEBUG 日志 |
-| `COSYVOICE_HIFT_PHASE_LOG` | 流式 TTS | 输出 HiFT 流式帧统计日志 |
-| `COSYVOICE_DUMP_MEL` | 流式 TTS | 将新增 mel 帧追加写入文件，用于连续性调试 |
 | `COSYVOICE_STAGE_TIMING` | TTS 推理 | 输出各推理阶段的耗时 |
 | `COSYVOICE_SCHED_RESERVE` | 模型加载时 | 为 Flow 缓冲按最坏 mel 长度预预留 |
 | `COSYVOICE_MEMORY_POOL_BYTES` | 运行时初始化 | 为内部 C++ 容器预分配进程级内存池，单位为字节（`0` 关闭；未设置时由工具默认值决定） |
@@ -77,37 +75,9 @@ COSYVOICE_MAX_WEIGHT_BUFFER_SIZE=268435456 cosyvoice-cli --model model.gguf --pr
 
 ## `COSYVOICE_LOG_VERBOSE`
 
-控制库的 INFO/DEBUG 消息是否输出。Debug 构建（`_DEBUG`）默认开启；Release 构建默认关闭，除非设置该变量（任意值，包括空值），或设置了下面的诊断变量（`COSYVOICE_STAGE_TIMING`、`COSYVOICE_HIFT_PHASE_LOG`）。警告与错误始终输出。
+控制库的 INFO/DEBUG 消息是否输出。Debug 构建（`_DEBUG`）默认开启；Release 构建默认关闭，除非设置该变量（任意值，包括空值），或设置了下面的诊断变量（如 `COSYVOICE_STAGE_TIMING`）。警告与错误始终输出。
 
 所有输出都经过当前生效的 GGML 日志回调；默认回调把这些级别写到 stdout。
-
-## `COSYVOICE_HIFT_PHASE_LOG`
-
-该变量被设置为任意值（**包括空值**）都会启用 HiFT 流式帧统计——代码只检查变量是否*被设置*（`getenv` 返回非空），因此要关闭必须*不设置*该变量。流式输出期间，每个块都会通过 GGML 日志回调（INFO）输出一行统计，包含 `prompt_frames`、`input_frames`、`new_frames`、`cache_frames`、`emitted_frames` 与 `emitted_total`。设置该变量也会启用 verbose（见 `COSYVOICE_LOG_VERBOSE`）。用于调试 HiFT 缓存/流式接缝。
-
-示例：
-
-```bash
-COSYVOICE_HIFT_PHASE_LOG=1 cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf --text "hello" --output out.wav --stream
-```
-
-## `COSYVOICE_DUMP_MEL`
-
-设置为文件路径。流式 TTS 期间，每个块会把自己新生成的 mel 帧以简单二进制格式追加到该文件，便于检查流式拼接处的 mel 序列是否连续：
-
-```
-[uint32 n_new_frames][uint32 mel_dimension][float32 * (n_new_frames * mel_dimension)]
-```
-
-文件以追加模式打开，因此会跨多次调用/多次运行累积。要关闭必须**不设置**该变量——空字符串仍算“已设置”（`getenv` 返回非空），此时代码会尝试打开空路径并静默失败。
-
-示例：
-
-```bash
-COSYVOICE_DUMP_MEL=/tmp/mel.bin cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf --text "hello" --output out.wav --stream
-```
-
-这是调试辅助手段；该格式并非稳定 API，可能随时变更。
 
 ## `COSYVOICE_STAGE_TIMING`
 

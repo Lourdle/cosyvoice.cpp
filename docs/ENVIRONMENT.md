@@ -10,8 +10,6 @@ The runtime library (`cosyvoice`) and its tools read a small set of environment 
 | `COSYVOICE_LLM_WEIGHT_FUSION` | Model load | Fuse compatible LLM q/k/v and gate/up weights into larger matrices (0 disables) |
 | `COSYVOICE_DIT_WEIGHT_FUSION` | Model load | Fuse compatible DiT attention q/k/v weights into larger matrices (0 disables) |
 | `COSYVOICE_LOG_VERBOSE` | Logging | Print INFO/DEBUG log output in Release builds |
-| `COSYVOICE_HIFT_PHASE_LOG` | Streaming TTS | Log HiFT streaming frame accounting |
-| `COSYVOICE_DUMP_MEL` | Streaming TTS | Append new mel frames to a file for continuity debugging |
 | `COSYVOICE_STAGE_TIMING` | TTS inference | Log per-stage inference timings |
 | `COSYVOICE_SCHED_RESERVE` | Model load | Pre-reserve the Flow buffers for a worst-case mel length |
 | `COSYVOICE_MEMORY_POOL_BYTES` | Runtime init | Preallocate a process-wide pool for internal C++ containers, in bytes (`0` disables; unset leaves it to the tool default) |
@@ -77,37 +75,9 @@ COSYVOICE_MAX_WEIGHT_BUFFER_SIZE=268435456 cosyvoice-cli --model model.gguf --pr
 
 ## `COSYVOICE_LOG_VERBOSE`
 
-Controls whether INFO/DEBUG messages from the library are printed. Debug builds (`_DEBUG`) enable it by default; Release builds keep it off unless the variable is set (any value, even an empty one) or one of the diagnostics below (`COSYVOICE_STAGE_TIMING`, `COSYVOICE_HIFT_PHASE_LOG`) is set. Warning and error messages are always printed.
+Controls whether INFO/DEBUG messages from the library are printed. Debug builds (`_DEBUG`) enable it by default; Release builds keep it off unless the variable is set (any value, even an empty one) or a diagnostic below (such as `COSYVOICE_STAGE_TIMING`) is set. Warning and error messages are always printed.
 
 All output goes through the active GGML log callback; the default callback prints these levels to stdout.
-
-## `COSYVOICE_HIFT_PHASE_LOG`
-
-Setting the variable to any value (even an empty one) enables HiFT streaming frame accounting — the code only checks that the variable is *set* (`getenv` returns non-null), so to disable it the variable must be unset. While streaming, each chunk logs a line with `prompt_frames`, `input_frames`, `new_frames`, `cache_frames`, `emitted_frames`, and `emitted_total` through the GGML log callback at INFO. Setting this variable also enables verbose output (see `COSYVOICE_LOG_VERBOSE`). Intended for debugging HiFT cache/streaming seams.
-
-Example:
-
-```bash
-COSYVOICE_HIFT_PHASE_LOG=1 cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf --text "hello" --output out.wav --stream
-```
-
-## `COSYVOICE_DUMP_MEL`
-
-Set to a file path. During streaming TTS, each chunk appends its newly-generated mel frames to that file in a simple binary format so the chunked mel sequence can be inspected for continuity across streaming joins:
-
-```
-[uint32 n_new_frames][uint32 mel_dimension][float32 * (n_new_frames * mel_dimension)]
-```
-
-The file is opened in append mode, so it accumulates across calls and runs. The variable must be **unset** to disable it — an empty string is still "set" (`getenv` returns non-null), in which case the code tries to open the empty path and silently does nothing.
-
-Example:
-
-```bash
-COSYVOICE_DUMP_MEL=/tmp/mel.bin cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf --text "hello" --output out.wav --stream
-```
-
-This is a debugging aid; the format is not a stable API and may change without notice.
 
 ## `COSYVOICE_STAGE_TIMING`
 

@@ -320,8 +320,7 @@ void cosyvoice_log_callback_default(ggml_log_level level, const char* text, void
     constexpr bool verbose = true;
 #else
     static const bool verbose = get_env_var("COSYVOICE_LOG_VERBOSE").has_value()
-        || get_env_var("COSYVOICE_STAGE_TIMING").has_value()
-        || get_env_var("COSYVOICE_HIFT_PHASE_LOG").has_value();
+        || get_env_var("COSYVOICE_STAGE_TIMING").has_value();
 #endif
 
 #ifdef _WIN32
