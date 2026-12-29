@@ -821,7 +821,11 @@ int tool_entry(int argc, char** argv)
     printf("cosyvoice-imatrix: model=%s backend=%s mode=%s samples=%zu seed=%u\n",
         opt.model, opt.backend.c_str(), opt.llm_only ? "llm-only" : "full", opt.samples.size(), opt.seed);
 
-    cosyvoice_init_runtime(nullptr, 0);
+    if (!cosyvoice_init_runtime(nullptr, 0))
+    {
+        fprintf(stderr, "Error: failed to initialize runtime.\n");
+        return 1;
+    }
     ggml_backend_t backend = nullptr;
     if (opt.backend == "auto")
         backend = ggml_backend_init_best();
