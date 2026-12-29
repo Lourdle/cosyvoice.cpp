@@ -331,11 +331,13 @@ environment (or disables the pool); run with `disabled` to verify that
 `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` initializes with the system allocator.
 All modes consume the one-time initialization.
 
-Run the `late` mode without `COSYVOICE_MEMORY_POOL_BYTES` set: with the runtime
-uninitialized, only the environment can supply a pool size. The `zero` mode can
-also be run with the variable set to `0`, a byte count, or an invalid value to
-check the fallback behavior. The `disabled` mode can be run with the variable
-set to a byte count to check that `memory_pool_bytes` still wins.
+Run the `late` mode to verify that pooled allocations made before runtime
+initialization prevent a later pool setup; `COSYVOICE_MEMORY_POOL_BYTES` is read
+only during `cosyvoice_init_runtime()` and is not applied on first pooled
+allocation. The `zero` mode can also be run with the variable set to `0`, a byte
+count, or an invalid value to check the fallback behavior. The `disabled` mode
+can be run with the variable set to a byte count to check that
+`memory_pool_bytes` still wins.
 
 ```sh
 build/bin/test-memory-pool

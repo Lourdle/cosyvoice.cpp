@@ -584,7 +584,7 @@ Initializes process-wide runtime options and backend resources.
 
 ### Remarks
 
-Call before loading models or tokenizers. The runtime can be initialized only once per process. `memory_pool_bytes` takes precedence over `COSYVOICE_MEMORY_POOL_BYTES`: `0` defers to a valid variable, `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` forces the pool off, and any other value is applied with a warning when the variable is also set. The variable is still applied on the first pooled allocation when `cosyvoice_init_runtime()` is never called. Enabling the pool after pooled containers have allocated is rejected with a warning and leaves the system allocator active.
+Must be called before loading models with `cosyvoice_load_model()`, `cosyvoice_load_model_with_params()`, `cosyvoice_load_model_ext()`, or `cosyvoice_load_model_from_memory()`; those loaders log an error and return `NULL` when the runtime is not initialized. Legacy model loaders auto-initialize the runtime with `cosyvoice_init_runtime(NULL, 0)` when needed. Tokenizer, frontend, and prompt_speech loaders do not require initialization, but calling it at startup is recommended so logging, dynamic backend loading, GGML timing, and the memory pool are ready before use. The runtime can be initialized only once per process. `memory_pool_bytes` takes precedence over `COSYVOICE_MEMORY_POOL_BYTES`: `0` defers to a valid variable, `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` forces the pool off, and any other value is applied with a warning when the variable is also set. `COSYVOICE_MEMORY_POOL_BYTES` is read only during `cosyvoice_init_runtime()`. Enabling the pool after pooled containers have allocated is rejected with a warning and leaves the system allocator active.
 
 `cosyvoice_init_backend()` and `cosyvoice_init_backend_from_path()` are legacy aliases for `cosyvoice_init_runtime()`; the former skips backend shared-library loading, the latter loads libraries from its path. Both apply the memory pool environment and consume the one-time runtime initialization.
 
@@ -616,7 +616,7 @@ Legacy alias for `cosyvoice_init_runtime()` with default runtime parameters and 
 
 ### Remarks
 
-Sets the default log callback, initializes ggml timing, applies the memory pool environment, and skips backend shared-library loading. It consumes the one-time runtime initialization.
+Sets the default log callback, initializes ggml timing, applies the memory pool environment, and skips backend shared-library loading. It consumes the one-time runtime initialization and satisfies the runtime requirement for `cosyvoice_load_model*()`; legacy model loaders reuse it.
 
 ## cosyvoice_init_backend_from_path
 
@@ -638,7 +638,7 @@ Legacy alias for `cosyvoice_init_runtime()` using `dir_path` as `backend_path`.
 
 ### Remarks
 
-Loads backend shared libraries from `dir_path`, initializes ggml timing, applies the memory pool environment, and consumes the one-time runtime initialization.
+Loads backend shared libraries from `dir_path`, initializes ggml timing, applies the memory pool environment, and consumes the one-time runtime initialization. It satisfies the runtime requirement for `cosyvoice_load_model*()`; legacy model loaders reuse it.
 
 ## COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE / _LLM_USE_FLASH_ATTN / _FLOW_USE_FLASH_ATTN / _LLM_ALLOW_KV_CACHE_FALLBACK / _DIT_ALLOW_KV_CACHE_FALLBACK / _LLM_WEIGHT_FUSION / _DIT_WEIGHT_FUSION
 
@@ -788,6 +788,10 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model(const char* filename);
 
 Loads a model context from a GGUF file using default model parameters.
 
+### Remarks
+
+Requires prior runtime initialization via `cosyvoice_init_runtime()` or a legacy `cosyvoice_init_backend*()` alias. If the runtime is not initialized, logs an error and returns `NULL`.
+
 ## cosyvoice_load_model_with_params
 
 ### Syntax
@@ -808,6 +812,10 @@ Loads a model context from a GGUF file using explicit model parameters.
 
 - `params`: Model parameters. `NULL` uses defaults.
 - `params_size`: Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`; ignored when `params` is `NULL`.
+
+### Remarks
+
+Requires prior runtime initialization via `cosyvoice_init_runtime()` or a legacy `cosyvoice_init_backend*()` alias. If the runtime is not initialized, logs an error and returns `NULL`.
 
 ## cosyvoice_get_model_params
 
@@ -1047,6 +1055,8 @@ Loaded context handle on success; `NULL` on failure.
 
 Uses default backend and thread settings.
 
+If the runtime is not initialized, automatically initializes it with `cosyvoice_init_runtime(NULL, 0)` using the default backend path and `COSYVOICE_MEMORY_POOL_BYTES`; if that fails, logs an error and returns `NULL`.
+
 Equivalent to calling `cosyvoice_load_from_file_ext(filename, &params, NULL, 0, 0)` with default-initialized `params`.
 
 ## cosyvoice_load_from_file_with_params
@@ -1074,6 +1084,8 @@ Loads a model context from file with explicit context parameters.
 Loaded context handle on success; `NULL` on failure.
 
 ### Remarks
+
+If the runtime is not initialized, automatically initializes it with `cosyvoice_init_runtime(NULL, 0)` using the default backend path and `COSYVOICE_MEMORY_POOL_BYTES`; if that fails, logs an error and returns `NULL`.
 
 Equivalent to calling `cosyvoice_load_from_file_ext(filename, params, NULL, 0, 0)`.
 
@@ -1134,6 +1146,10 @@ Loads a model context with extended parameters, including worker-count configura
 ### Returns
 
 Loaded context handle on success; `NULL` on failure.
+
+### Remarks
+
+If the runtime is not initialized, automatically initializes it with `cosyvoice_init_runtime(NULL, 0)` using the default backend path and `COSYVOICE_MEMORY_POOL_BYTES`; if that fails, logs an error and returns `NULL`.
 
 ## cosyvoice_context_params_v3_t
 
@@ -1300,6 +1316,10 @@ Loads a model context with V3 extended parameters, including DiT KV cache config
 
 Loaded context handle on success; `NULL` on failure.
 
+### Remarks
+
+If the runtime is not initialized, automatically initializes it with `cosyvoice_init_runtime(NULL, 0)` using the default backend path and `COSYVOICE_MEMORY_POOL_BYTES`; if that fails, logs an error and returns `NULL`.
+
 ## cosyvoice_load_from_file_with_params_v4
 
 ### Syntax
@@ -1323,6 +1343,10 @@ Loads a model context with V4 extended parameters, adding a custom diffusion ste
 ### Returns
 
 Loaded context handle on success; `NULL` on failure.
+
+### Remarks
+
+If the runtime is not initialized, automatically initializes it with `cosyvoice_init_runtime(NULL, 0)` using the default backend path and `COSYVOICE_MEMORY_POOL_BYTES`; if that fails, logs an error and returns `NULL`.
 
 ## cosyvoice_duplicate_context
 

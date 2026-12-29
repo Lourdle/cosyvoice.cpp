@@ -200,6 +200,10 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
 
 成功返回上下文句柄，失败返回 `NULL`。
 
+### 备注
+
+需要先用 `cosyvoice_init_runtime()` 或旧版 `cosyvoice_init_backend*()` 别名初始化运行时。运行时未初始化时会打印错误、在 `backend` 非 `NULL` 时释放它，并返回 `NULL`。
+
 ## cosyvoice_load_model_from_memory
 
 ### 语法
@@ -235,6 +239,8 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_from_memory(
 成功返回上下文句柄，失败返回 `NULL`。
 
 ### 备注
+
+需要先用 `cosyvoice_init_runtime()` 或旧版 `cosyvoice_init_backend*()` 别名初始化运行时。运行时未初始化时会打印错误、在 `backend` 非 `NULL` 时释放它，并返回 `NULL`。
 
 `zero_copy == false` 时，加载完成后数据缓冲区即可由调用方释放。
 
@@ -276,6 +282,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_ext(
 
 ### 备注
 
+- 如果运行时尚未初始化，会自动调用 `cosyvoice_init_runtime(NULL, 0)`（使用默认后端路径和 `COSYVOICE_MEMORY_POOL_BYTES`）；初始化失败时会打印错误、在 `backend` 非 `NULL` 时释放它，并返回 `NULL`。已有的 `cosyvoice_init_runtime()` / `cosyvoice_init_backend*()` 状态会被复用。
 - 该接口在 GGML 动态库与静态库构建下都可用。
 - `backend == NULL` 表示自动选择后端。
 - 如果 `backend != NULL`，其所有权会转移给库：加载成功时由上下文在 `cosyvoice_free()` 时释放，加载失败时由加载器在返回 `NULL` 前释放。
@@ -319,6 +326,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_ext(
 
 ### 备注
 
+- 如果运行时尚未初始化，会自动调用 `cosyvoice_init_runtime(NULL, 0)`（使用默认后端路径和 `COSYVOICE_MEMORY_POOL_BYTES`）；初始化失败时会打印错误、在 `backend` 非 `NULL` 时释放它，并返回 `NULL`。已有的 `cosyvoice_init_runtime()` / `cosyvoice_init_backend*()` 状态会被复用。
 - `backend == NULL` 表示自动选择后端。
 - 如果 `backend != NULL`，其所有权会转移给库：加载成功时由上下文在 `cosyvoice_free()` 时释放，加载失败时由加载器在返回 `NULL` 前释放。
 - 加载完成后，数据缓冲区可由调用方释放。

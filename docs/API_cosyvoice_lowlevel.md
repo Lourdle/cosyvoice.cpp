@@ -200,6 +200,10 @@ Loads a model context from a GGUF file with explicit backend and threading param
 
 Context handle on success; `NULL` on failure.
 
+### Remarks
+
+Requires prior runtime initialization via `cosyvoice_init_runtime()` or a legacy `cosyvoice_init_backend*()` alias. If the runtime is not initialized, logs an error, frees `backend` if non-null, and returns `NULL`.
+
 ## cosyvoice_load_model_from_memory
 
 ### Syntax
@@ -235,6 +239,8 @@ Loads a model context from an in-memory GGUF buffer using flat model parameters.
 Context handle on success; `NULL` on failure.
 
 ### Remarks
+
+Requires prior runtime initialization via `cosyvoice_init_runtime()` or a legacy `cosyvoice_init_backend*()` alias. If the runtime is not initialized, logs an error, frees `backend` if non-null, and returns `NULL`.
 
 With `zero_copy == false`, the data buffer is no longer needed after loading and can be freed by the caller.
 
@@ -276,6 +282,7 @@ Context handle on success; `NULL` on failure.
 
 ### Remarks
 
+- If the runtime is not initialized, automatically initializes it with `cosyvoice_init_runtime(NULL, 0)` (default backend path and `COSYVOICE_MEMORY_POOL_BYTES`); if that fails, logs an error, frees `backend` if non-null, and returns `NULL`. An existing `cosyvoice_init_runtime()` / `cosyvoice_init_backend*()` state is reused.
 - This API is available in both shared and static GGML builds.
 - `backend == NULL` means auto-select backend.
 - If `backend != NULL`, ownership is transferred to the library: the created context releases it in `cosyvoice_free()`, or the loader frees it before returning `NULL` on failure.
@@ -319,6 +326,7 @@ Context handle on success; `NULL` on failure.
 
 ### Remarks
 
+- If the runtime is not initialized, automatically initializes it with `cosyvoice_init_runtime(NULL, 0)` (default backend path and `COSYVOICE_MEMORY_POOL_BYTES`); if that fails, logs an error, frees `backend` if non-null, and returns `NULL`. An existing `cosyvoice_init_runtime()` / `cosyvoice_init_backend*()` state is reused.
 - `backend == NULL` selects the default backend.
 - If `backend != NULL`, backend ownership is transferred to the library: the created context releases it in `cosyvoice_free()`, or the loader frees it before returning `NULL` on failure.
 - After loading, the data buffer is no longer needed and can be freed by the caller.

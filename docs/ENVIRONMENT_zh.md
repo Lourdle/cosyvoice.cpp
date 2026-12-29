@@ -132,7 +132,7 @@ COSYVOICE_SCHED_RESERVE=2048 cosyvoice-cli --model model.gguf --prompt-speech pr
 - `N > 0`——启用池，初始 arena 为 `N` 字节；会按 arena 对齐（64 KiB）向上取整。
 - 负数或非数字——忽略并打印警告。
 
-环境变量在运行时初始化时生效；如果从未调用 `cosyvoice_init_runtime()`，则在第一次经池分配时生效，因此必须在此之前设置。`memory_pool_bytes` 优先：`0` 表示沿用有效的变量值，`COSYVOICE_MEMORY_POOL_BYTES_DISABLED`（`-1`）强制关闭池，其它值直接生效，变量同时存在时会打印警告。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。
+环境变量只在 `cosyvoice_init_runtime()` 期间读取（旧版模型加载接口的自动初始化也包括在内），因此必须在运行时初始化之前设置。`memory_pool_bytes` 优先：`0` 表示沿用有效的变量值，`COSYVOICE_MEMORY_POOL_BYTES_DISABLED`（`-1`）强制关闭池，其它值直接生效，变量同时存在时会打印警告。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。
 
 `cosyvoice-cli` 与 `cosyvoice-server` 的 `--memory-pool` 默认是 4 MiB（实测单请求临时内存峰值低于 1 MiB），因此除非环境变量给出有效值或被选项覆盖，池默认开启。用 `--memory-pool -1` 关闭，用 `--memory-pool 0` 交给环境变量决定。
 

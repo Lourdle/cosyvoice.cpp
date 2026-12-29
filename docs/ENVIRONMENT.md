@@ -131,7 +131,7 @@ The value is a size in bytes:
 - `N > 0` — enable the pool with an `N`-byte initial arena; the size is rounded up to the arena alignment (64 KiB).
 - negative or not a number — ignored with a warning.
 
-The variable is applied when the runtime is initialized, or on the first pooled allocation when `cosyvoice_init_runtime()` is never called, so it must be set before either happens. `memory_pool_bytes` takes precedence: `0` defers to a valid variable, `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` (`-1`) forces the pool off, and any other value is applied with a warning when the variable is also set. Enabling the pool after pooled containers have already allocated is rejected with a warning and leaves the system allocator active.
+The variable is read only during `cosyvoice_init_runtime()` (including the automatic initialization performed by legacy model loaders), so it must be set before runtime initialization. `memory_pool_bytes` takes precedence: `0` defers to a valid variable, `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` (`-1`) forces the pool off, and any other value is applied with a warning when the variable is also set. Enabling the pool after pooled containers have already allocated is rejected with a warning and leaves the system allocator active.
 
 `cosyvoice-cli` and `cosyvoice-server` default `--memory-pool` to 4 MiB (measured single-request scratch peaks stay below 1 MiB), so the pool is on unless the variable holds a valid value or the option overrides it. Pass `--memory-pool -1` to disable it and `--memory-pool 0` to defer to the variable.
 

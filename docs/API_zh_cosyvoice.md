@@ -579,7 +579,7 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
 
 ### 备注
 
-应在加载模型或分词器之前调用。每个进程只能初始化一次。`memory_pool_bytes` 优先于 `COSYVOICE_MEMORY_POOL_BYTES`：`0` 表示沿用有效的变量值，`COSYVOICE_MEMORY_POOL_BYTES_DISABLED` 强制关闭池，其它值直接生效，变量同时存在时会打印警告。即使从未调用 `cosyvoice_init_runtime()`，第一次经池分配时也会应用该变量。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。
+必须先用它初始化运行时，再调用 `cosyvoice_load_model()`、`cosyvoice_load_model_with_params()`、`cosyvoice_load_model_ext()` 或 `cosyvoice_load_model_from_memory()` 加载模型；未初始化时这些加载接口会打印错误并返回 `NULL`。旧版模型加载接口会在需要时自动调用 `cosyvoice_init_runtime(NULL, 0)` 初始化运行时。分词器、前端和 prompt_speech 加载接口不要求初始化，但建议在启动时调用，使日志回调、动态后端加载、GGML 计时和内存池在使用前就绪。每个进程只能初始化一次。`memory_pool_bytes` 优先于 `COSYVOICE_MEMORY_POOL_BYTES`：`0` 表示沿用有效的变量值，`COSYVOICE_MEMORY_POOL_BYTES_DISABLED` 强制关闭池，其它值直接生效，变量同时存在时会打印警告。`COSYVOICE_MEMORY_POOL_BYTES` 只在 `cosyvoice_init_runtime()` 期间读取。如果池化容器已经分配过内存，再启用池会被警告拒绝，系统分配器保持生效。
 
 `cosyvoice_init_backend()` 和 `cosyvoice_init_backend_from_path()` 是 `cosyvoice_init_runtime()` 的 legacy 别名；前者跳过共享后端库加载，后者从指定路径加载共享后端库。两者都会应用内存池环境并消耗一次性运行时初始化机会。
 
@@ -611,7 +611,7 @@ COSYVOICE_API void cosyvoice_init_backend();
 
 ### 备注
 
-设置默认日志回调、初始化 ggml 计时、应用内存池环境，并跳过共享后端库加载。会消耗一次性运行时初始化机会。
+设置默认日志回调、初始化 ggml 计时、应用内存池环境，并跳过共享后端库加载。会消耗一次性运行时初始化机会，并满足 `cosyvoice_load_model*()` 的运行时初始化要求；旧版模型加载接口会复用该状态。
 
 ## cosyvoice_init_backend_from_path
 
@@ -633,7 +633,7 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 
 ### 备注
 
-从 `dir_path` 加载共享后端库、初始化 ggml 计时、应用内存池环境，并消耗一次性运行时初始化机会。
+从 `dir_path` 加载共享后端库、初始化 ggml 计时、应用内存池环境，并消耗一次性运行时初始化机会。满足 `cosyvoice_load_model*()` 的运行时初始化要求；旧版模型加载接口会复用该状态。
 
 ## COSYVOICE_MODEL_PARAMS_FLAG_STRICT_SEED_MODE / _LLM_USE_FLASH_ATTN / _FLOW_USE_FLASH_ATTN / _LLM_ALLOW_KV_CACHE_FALLBACK / _DIT_ALLOW_KV_CACHE_FALLBACK / _LLM_WEIGHT_FUSION / _DIT_WEIGHT_FUSION
 
@@ -781,6 +781,10 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model(const char* filename);
 
 使用默认模型参数从 GGUF 文件加载模型上下文。
 
+### 备注
+
+需要先用 `cosyvoice_init_runtime()` 或旧版 `cosyvoice_init_backend*()` 别名初始化运行时。运行时未初始化时会打印错误并返回 `NULL`。
+
 ## cosyvoice_load_model_with_params
 
 ### 语法
@@ -801,6 +805,10 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_with_params(
 
 - `params`：模型参数。为 `NULL` 时使用默认值。
 - `params_size`：`params` 所指结构体的大小（字节）。传 `sizeof(cosyvoice_model_params_t)`；`params` 为 `NULL` 时忽略。
+
+### 备注
+
+需要先用 `cosyvoice_init_runtime()` 或旧版 `cosyvoice_init_backend*()` 别名初始化运行时。运行时未初始化时会打印错误并返回 `NULL`。
 
 ## cosyvoice_get_model_params
 
@@ -1030,6 +1038,8 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file(const char* filename)
 
 使用默认后端和默认线程设置加载模型。
 
+如果运行时尚未初始化，会自动以默认后端路径和 `COSYVOICE_MEMORY_POOL_BYTES` 调用 `cosyvoice_init_runtime(NULL, 0)`；初始化失败时会打印错误并返回 `NULL`。
+
 等价于使用默认初始化后的 `params` 调用 `cosyvoice_load_from_file_ext(filename, &params, NULL, 0, 0)`。
 
 ## cosyvoice_load_from_file_with_params
@@ -1057,6 +1067,8 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params(
 成功返回上下文句柄，失败返回 `NULL`。
 
 ### 备注
+
+如果运行时尚未初始化，会自动以默认后端路径和 `COSYVOICE_MEMORY_POOL_BYTES` 调用 `cosyvoice_init_runtime(NULL, 0)`；初始化失败时会打印错误并返回 `NULL`。
 
 等价于调用 `cosyvoice_load_from_file_ext(filename, params, NULL, 0, 0)`。
 
@@ -1116,6 +1128,10 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v2(
 ### 返回值
 
 成功返回上下文句柄，失败返回 `NULL`。
+
+### 备注
+
+如果运行时尚未初始化，会自动以默认后端路径和 `COSYVOICE_MEMORY_POOL_BYTES` 调用 `cosyvoice_init_runtime(NULL, 0)`；初始化失败时会打印错误并返回 `NULL`。
 
 ## cosyvoice_context_params_v3_t
 
@@ -1282,6 +1298,10 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v3(
 
 成功返回上下文句柄，失败返回 `NULL`。
 
+### 备注
+
+如果运行时尚未初始化，会自动以默认后端路径和 `COSYVOICE_MEMORY_POOL_BYTES` 调用 `cosyvoice_init_runtime(NULL, 0)`；初始化失败时会打印错误并返回 `NULL`。
+
 ## cosyvoice_load_from_file_with_params_v4
 
 ### 语法
@@ -1305,6 +1325,10 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v4(
 ### 返回值
 
 成功返回上下文句柄，失败返回 `NULL`。
+
+### 备注
+
+如果运行时尚未初始化，会自动以默认后端路径和 `COSYVOICE_MEMORY_POOL_BYTES` 调用 `cosyvoice_init_runtime(NULL, 0)`；初始化失败时会打印错误并返回 `NULL`。
 
 ## cosyvoice_duplicate_context
 
