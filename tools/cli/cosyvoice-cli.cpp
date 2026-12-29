@@ -2209,7 +2209,11 @@ int tool_entry(int argc, char** argv)
     {
         cosyvoice_runtime_params_t runtime_params{};
         runtime_params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
-        cosyvoice_init_runtime(&runtime_params, sizeof(runtime_params));
+        if (!cosyvoice_init_runtime(&runtime_params, sizeof(runtime_params)))
+        {
+            print_error_log("Error: failed to initialize runtime.\n");
+            return 1;
+        }
         return print_available_backends() ? 0 : 1;
     }
 
@@ -2230,6 +2234,22 @@ int tool_entry(int argc, char** argv)
     if (!options.frontend_only)
         print_preload_run_info(options, log_level);
 #endif
+
+#ifndef COSYVOICE_NO_FRONTEND
+    if (!options.frontend_only)
+#endif
+    {
+        const auto init_start = std::chrono::steady_clock::now();
+        cosyvoice_runtime_params_t runtime_params{};
+        runtime_params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
+        runtime_params.memory_pool_bytes = resolve_memory_pool_bytes(options.has_memory_pool, options.memory_pool_bytes);
+        if (!cosyvoice_init_runtime(&runtime_params, sizeof(runtime_params)))
+        {
+            print_error_log("Error: failed to initialize runtime.\n");
+            return 1;
+        }
+        timing.backend_init_ms = elapsed_ms(init_start, std::chrono::steady_clock::now());
+    }
 
     cosyvoice_prompt_speech_handle prompt_speech;
     auto stage_start = std::chrono::steady_clock::now();
@@ -2377,12 +2397,6 @@ int tool_entry(int argc, char** argv)
 #endif
 
     stage_start = std::chrono::steady_clock::now();
-    cosyvoice_runtime_params_t runtime_params{};
-    runtime_params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
-    runtime_params.memory_pool_bytes = resolve_memory_pool_bytes(options.has_memory_pool, options.memory_pool_bytes);
-    cosyvoice_init_runtime(&runtime_params, sizeof(runtime_params));
-    timing.backend_init_ms = elapsed_ms(stage_start, std::chrono::steady_clock::now());
-
     cosyvoice_model_params_t params = {};
     cosyvoice_init_default_model_params(&params, sizeof(params));
     params.n_max_seq = options.max_llm_len;
