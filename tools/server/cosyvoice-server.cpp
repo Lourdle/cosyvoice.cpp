@@ -285,12 +285,17 @@ static std::string derive_served_model_name(const std::string& model_path)
     return model_path.substr(start, end - start);
 }
 
-static void init_backend_runtime(const server_options& options)
+static bool init_backend_runtime(const server_options& options)
 {
     cosyvoice_runtime_params_t params{};
     params.backend_path = options.backend_path.empty() ? nullptr : options.backend_path.c_str();
     params.memory_pool_bytes = resolve_memory_pool_bytes(options.has_memory_pool, options.memory_pool_bytes);
-    cosyvoice_init_runtime(&params, sizeof(params));
+    if (!cosyvoice_init_runtime(&params, sizeof(params)))
+    {
+        fprintf(stderr, "Error: failed to initialize runtime.\n");
+        return false;
+    }
+    return true;
 }
 
 static bool init_model_context(const server_options& options, ggml_backend_t backend, server_runtime* runtime)
@@ -488,7 +493,8 @@ static bool build_runtime(const server_options& options, server_runtime* runtime
     runtime->seed_rng.seed(cosyvoice_generate_random_seed());
     runtime->slot_in_use.resize(runtime->concurrency, false);
 
-    init_backend_runtime(options);
+    if (!init_backend_runtime(options))
+        return false;
 
     ggml_backend_t backend = nullptr;
     if (options.backend == "auto")
@@ -668,9 +674,8 @@ int tool_entry(int argc, char** argv)
         server_runtime runtime;
         server_options  empty_opts;
 
-        cosyvoice_runtime_params_t params{};
-        params.memory_pool_bytes = resolve_memory_pool_bytes(empty_opts.has_memory_pool, empty_opts.memory_pool_bytes);
-        cosyvoice_init_runtime(&params, sizeof(params));
+        if (!init_backend_runtime(empty_opts))
+            return 1;
 
         runtime.host       = empty_opts.host;
         runtime.port       = empty_opts.port;
@@ -1251,7 +1256,8 @@ int tool_entry(int argc, char** argv)
             runtime.log_level = get_log_level(options);
 
             // Init backend early — needed even without a model so the user can load one later via the WebUI
-            init_backend_runtime(options);
+            if (!init_backend_runtime(options))
+                return 1;
 
             // Load model if given (voices are optional in WebUI mode)
             if (!options.model.empty())
