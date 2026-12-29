@@ -24,6 +24,7 @@ extern "C" {
 
 /**
  * @brief Load a model context with explicit backend, threading, and legacy context parameters.
+ * @note Initializes the runtime automatically when needed.
  * @note `backend == NULL` selects the default backend.
  * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
  *       releases it, on failure the loader frees it before returning `NULL`.
@@ -86,6 +87,7 @@ extern "C" {
 
 /**
  * @brief Load a model context from memory with explicit backend, threading, and legacy context parameters.
+ * @note Initializes the runtime automatically when needed.
  * @note `backend == NULL` selects the default backend.
  * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
  *       releases it, on failure the loader frees it before returning `NULL`.

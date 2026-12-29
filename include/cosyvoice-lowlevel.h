@@ -103,6 +103,7 @@ COSYVOICE_API void cosyvoice_log_callback_default(enum ggml_log_level level, con
 
 /**
  * @brief Load a model context from a file with explicit backend and threading.
+ * @note Requires prior runtime initialization; returns NULL if uninitialized.
  * @note `backend == NULL` selects the default backend.
  * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
  *       releases it, on failure the loader frees it before returning `NULL`.
@@ -120,6 +121,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_ext(
 
 /**
  * @brief Load a model context from memory with explicit backend and threading.
+ * @note Requires prior runtime initialization; returns NULL if uninitialized.
  * @note `backend == NULL` selects the default backend.
  * @note If `backend != NULL`, ownership is transferred to the library: on success `cosyvoice_free()`
  *       releases it, on failure the loader frees it before returning `NULL`.

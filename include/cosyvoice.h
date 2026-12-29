@@ -425,8 +425,8 @@ typedef struct cosyvoice_runtime_params
  * @param params Optional runtime parameters. When null, `COSYVOICE_MEMORY_POOL_BYTES` is used for the pool when it holds a valid byte count, the default backend path is used, and `params_size` is ignored.
  * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_runtime_params_t)`. The current build accepts that size; any other value is rejected. Ignored when `params` is null.
  * @return True on success; false when the configuration is invalid, the runtime was already initialized, the GGML major version differs from the build-time `GGML_VERSION`, or the pool cannot be enabled after pooled containers have allocated.
- * @note Call before loading models or tokenizers. The runtime can be initialized only once per process.
- * @note `memory_pool_bytes` takes precedence over `COSYVOICE_MEMORY_POOL_BYTES`: `0` defers to a valid variable, `COSYVOICE_MEMORY_POOL_BYTES_DISABLED` forces the pool off, and any other value is applied with a warning when the variable is also set. The variable still applies when no runtime parameters are passed and no pool has been enabled yet.
+ * @note Call before loading models with `cosyvoice_load_model*()`; legacy model loaders initialize the runtime automatically when needed. The runtime can be initialized only once per process.
+ * @note `memory_pool_bytes` takes precedence over `COSYVOICE_MEMORY_POOL_BYTES`; the variable is read only during `cosyvoice_init_runtime()`.
  * @note `backend_path` is only read during this call; the caller may free the string afterwards.
  * @note When `backend_path` is NULL, backend shared libraries are loaded from the default search path; when it is a directory, they are loaded from that directory. Set it to `COSYVOICE_BACKEND_PATH_SKIP` to skip loading and use only backends already linked into the process.
  * @note An unrecognized `params_size` or an incompatible GGML major version is rejected with a warning without consuming the one-time initialization.
@@ -463,8 +463,6 @@ COSYVOICE_API bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* para
  * level allows every tier at or below it and disables everything above.
  * `AUTO` (the default) means no cap: the fastest tier the CPU supports and the
  * build includes is used. `SCALAR` disables SIMD at runtime without a rebuild.
- * Values must stay in sync with the internal `simd_level` enum in
- * src/simd/simd-dispatch.h.
  */
 typedef enum cosyvoice_simd_level
 {
@@ -529,12 +527,14 @@ COSYVOICE_API bool                cosyvoice_init_default_model_params(
 
 /**
  * @brief Load a model context from a GGUF file using default model parameters.
+ * @note Requires prior runtime initialization; returns NULL if uninitialized.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model(const char* filename);
 
 /**
  * @brief Load a model context from a GGUF file using explicit model parameters.
  * @param params_size Size of the struct `params` points to, in bytes. Pass `sizeof(cosyvoice_model_params_t)`.
+ * @note Requires prior runtime initialization; returns NULL if uninitialized.
  * @note `params` may be NULL, in which case `params_size` is ignored and defaults are used.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_model_with_params(

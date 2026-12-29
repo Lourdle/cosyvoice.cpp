@@ -194,7 +194,7 @@ namespace
     }
 
     std::mutex g_runtime_init_mutex;
-    bool g_runtime_initialized = false;
+    std::atomic<bool> g_runtime_initialized{false};
 }
 
 bool cosyvoice_init_default_model_params(cosyvoice_model_params_t* params, size_t params_size)
@@ -255,7 +255,7 @@ bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t par
         return false;
     }
 
-    if (g_runtime_initialized)
+    if (g_runtime_initialized.load(std::memory_order_acquire))
     {
         cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_WARN, "memory pool: runtime is already initialized.\n");
         return false;
@@ -295,7 +295,7 @@ bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t par
             backend_path = params->backend_path;
     }
 
-    g_runtime_initialized = true;
+    g_runtime_initialized.store(true, std::memory_order_release);
 
     if (backend_path != COSYVOICE_BACKEND_PATH_SKIP)
         ggml_backend_load_all_from_path(backend_path);
@@ -306,6 +306,11 @@ bool cosyvoice_init_runtime(const cosyvoice_runtime_params_t* params, size_t par
     ggml_free(ctx);
 
     return cosyvoice_memory_pool_configure(requested_bytes);
+}
+
+bool cosyvoice_runtime_is_initialized()
+{
+    return g_runtime_initialized.load(std::memory_order_acquire);
 }
 
 void cosyvoice_log_callback_default(ggml_log_level level, const char* text, void* user_data)
@@ -513,6 +518,17 @@ static bool resolve_model_params(
     return true;
 }
 
+static bool check_runtime_initialized_for_model_load(ggml_backend_t backend)
+{
+    if (cosyvoice_runtime_is_initialized())
+        return true;
+
+    cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_ERROR,
+        "cosyvoice: runtime is not initialized; call cosyvoice_init_runtime() before loading a model.\n");
+    ggml_backend_free(backend);
+    return false;
+}
+
 static cosyvoice_context_t cosyvoice_load_model_impl(
     const void* data,
     size_t size,
@@ -540,6 +556,9 @@ cosyvoice_context_t cosyvoice_load_model_ext(
     ggml_backend_t backend,
     uint32_t n_threads)
 {
+    if (!check_runtime_initialized_for_model_load(backend))
+        return nullptr;
+
     file_mmap mmap(filename);
     if (!mmap)
     {
@@ -558,6 +577,9 @@ cosyvoice_context_t cosyvoice_load_model_from_memory(
     ggml_backend_t backend,
     uint32_t n_threads)
 {
+    if (!check_runtime_initialized_for_model_load(backend))
+        return nullptr;
+
     return cosyvoice_load_model_impl(data, size, params, params_size, backend, n_threads, nullptr, zero_copy);
 }
 

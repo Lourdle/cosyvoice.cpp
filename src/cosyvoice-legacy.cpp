@@ -2,6 +2,7 @@
 #include "cosyvoice-legacy.h"
 #include "cosyvoice-lowlevel-legacy.h"
 #include "common.h"
+#include <ggml-backend.h>
 
 void cosyvoice_init_default_context_params(cosyvoice_context_params_t* params)
 {
@@ -20,6 +21,20 @@ void cosyvoice_init_default_context_params(cosyvoice_context_params_t* params)
 
     params->sampler = nullptr;
     params->sampler_ctx = nullptr;
+}
+
+static bool ensure_legacy_runtime_initialized(ggml_backend_t backend)
+{
+    if (cosyvoice_runtime_is_initialized())
+        return true;
+
+    if (cosyvoice_init_runtime(nullptr, 0))
+        return true;
+
+    cosyvoice_call_ggml_log_callback(GGML_LOG_LEVEL_ERROR,
+        "cosyvoice: failed to initialize the runtime automatically before loading a model.\n");
+    ggml_backend_free(backend);
+    return false;
 }
 
 void cosyvoice_init_backend()
@@ -111,6 +126,9 @@ cosyvoice_context_t cosyvoice_load_ext(
     uint32_t n_threads,
     uint32_t version)
 {
+    if (!ensure_legacy_runtime_initialized(backend))
+        return nullptr;
+
     if (!params)
     {
         cosyvoice_context_params_t defaults;
@@ -129,6 +147,9 @@ cosyvoice_context_t cosyvoice_load_from_file_ext(
     uint32_t n_threads,
     uint32_t version)
 {
+    if (!ensure_legacy_runtime_initialized(backend))
+        return nullptr;
+
     if (!params)
     {
         cosyvoice_context_params_t defaults;

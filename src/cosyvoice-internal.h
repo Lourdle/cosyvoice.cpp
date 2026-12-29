@@ -193,3 +193,5 @@ void cosyvoice_call_ggml_log_callback(
     ggml_log_level level,
     const char* message
 );
+
+bool cosyvoice_runtime_is_initialized();

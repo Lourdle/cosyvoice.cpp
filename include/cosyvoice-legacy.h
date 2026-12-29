@@ -179,11 +179,13 @@ COSYVOICE_API void cosyvoice_init_default_context_params(cosyvoice_context_param
 
 /**
  * @brief Load a model context from a GGUF file using legacy context parameters.
+ * @note Initializes the runtime automatically when needed.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file(const char* filename);
 
 /**
  * @brief Load a model context from a GGUF file using explicit legacy context parameters.
+ * @note Initializes the runtime automatically when needed.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params(
     const char*                       filename,
@@ -192,6 +194,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params(
 
 /**
  * @brief Load a model context from a GGUF file using legacy extended context parameters with concurrency support.
+ * @note Initializes the runtime automatically when needed.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v2(
     const char*                          filename,
@@ -200,6 +203,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v2(
 
 /**
  * @brief Load a model context from a GGUF file using V3 legacy context parameters with DiT KV cache configuration.
+ * @note Initializes the runtime automatically when needed.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v3(
     const char*                          filename,
@@ -208,6 +212,7 @@ COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v3(
 
 /**
  * @brief Load a model context from a GGUF file using V4 legacy context parameters with custom diffusion steps.
+ * @note Initializes the runtime automatically when needed.
  */
 COSYVOICE_API cosyvoice_context_t cosyvoice_load_from_file_with_params_v4(
     const char*                          filename,
@@ -237,15 +242,14 @@ COSYVOICE_API void cosyvoice_get_sampler(cosyvoice_context_t ctx, cosyvoice_samp
 
 /**
  * @brief Initialize the default backend runtime.
- * @note Legacy alias for `cosyvoice_init_runtime()` with default runtime parameters and `backend_path = COSYVOICE_BACKEND_PATH_SKIP`. It does not load backend shared libraries.
- * @note Call this before creating contexts when the selected backend requires explicit initialization.
+ * @note Legacy alias for `cosyvoice_init_runtime()` with default runtime parameters and `backend_path = COSYVOICE_BACKEND_PATH_SKIP`; does not load backend shared libraries.
  */
 COSYVOICE_API void cosyvoice_init_backend();
 
 /**
  * @brief Initialize the backend runtime using a custom directory.
  * @param dir_path Path to the backend directory used during initialization.
- * @note Legacy alias for `cosyvoice_init_runtime()` using `dir_path` as `backend_path`. It loads backend shared libraries and consumes the one-time runtime initialization.
+ * @note Legacy alias for `cosyvoice_init_runtime()` using `dir_path` as `backend_path`; loads backend shared libraries.
  */
 COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 

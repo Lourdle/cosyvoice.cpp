@@ -31,7 +31,6 @@ namespace
     std::atomic<bool> g_pool_used{false};
     std::atomic<bool> g_small_allocated{false};
     std::mutex g_init_mutex;
-    std::once_flag g_env_once;
 
     bool g_configured = false;
     bool g_env_checked = false;
@@ -207,20 +206,6 @@ namespace
         return enable_pool(target_bytes);
     }
 
-    // Applies COSYVOICE_MEMORY_POOL_BYTES when the runtime is never initialized explicitly,
-    // so the variable keeps working for callers that only load models.
-    void apply_env_on_first_use()
-    {
-        std::lock_guard lock(g_init_mutex);
-        read_env_locked();
-
-        if (g_configured || g_pool_resource || !g_env_valid || g_env_bytes == 0)
-            return;
-        if (g_small_allocated.load(std::memory_order_relaxed))
-            return;
-
-        enable_pool(static_cast<std::size_t>(g_env_bytes));
-    }
 }
 
 void* cosyvoice::memory_allocate(std::size_t bytes, std::size_t alignment)
@@ -231,12 +216,6 @@ void* cosyvoice::memory_allocate(std::size_t bytes, std::size_t alignment)
         return system_allocate(bytes, alignment);
 
     auto* pool = g_pool.load(std::memory_order_acquire);
-    if (!pool)
-    {
-        std::call_once(g_env_once, apply_env_on_first_use);
-        pool = g_pool.load(std::memory_order_acquire);
-    }
-
     if (!pool)
     {
         g_small_allocated.store(true, std::memory_order_relaxed);
