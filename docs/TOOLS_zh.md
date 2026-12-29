@@ -1,5 +1,32 @@
 ﻿# 工具使用说明
 
+## 推理流程
+
+本项目支持两条等价推理路径：
+
+```mermaid
+flowchart TD
+    subgraph E2E ["端到端（前端 + TTS）"]
+        A["参考音频<br/>+ 转录文本"] --> B["前端 (ONNX)<br/>SpeechTokenizer + Campplus"]
+        B --> C["prompt_speech<br/>（编码后的提示语音特征）"]
+        C --> D["TTS<br/>(LLM + Flow + HiFT)"]
+        E["目标文本"] --> D
+        D --> F["输出音频"]
+    end
+
+    subgraph REUSE["复用已保存的 prompt_speech"]
+        G["已保存的 prompt_speech.gguf<br/>（通过 --frontend-only<br/>或 --prompt-speech-output）"] --> H["TTS<br/>(LLM + Flow + HiFT)"]
+        I["目标文本"] --> H
+        H --> J["输出音频"]
+    end
+```
+
+- **路径 1（端到端）**：前端将参考音频编码为 `prompt_speech`（语音 token、音色嵌入、mel 特征），并附带转录文本；然后 TTS 与目标文本合成语音。
+  - `zero-shot` 模式需要 `--prompt-text`；`instruct` / `cross-lingual` 模式忽略它。
+- **路径 2（复用）**：通过 `--frontend-only` / `--prompt-speech-output` 运行一次前端，后续合成跳过 ONNX 模型。适合批量/重复合成。
+
+流式 TTS、DiT KV 缓存与推理 Buffer 策略的详细说明见 [STREAMING_zh.md](STREAMING_zh.md)。
+
 ## 量化工具（`tools/quantize`）
 可执行文件名：`quantize`
 

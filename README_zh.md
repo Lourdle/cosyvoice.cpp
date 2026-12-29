@@ -22,20 +22,6 @@
 - GGUF 量化工具（`quantize`）
 - IQ 量化用的重要性矩阵采集工具（`cosyvoice-imatrix`）
 
-## 目录
-- [功能特性](#功能特性)
-- [快速开始](#快速开始)
-- [基本用法](#基本用法)
-- [预转换模型](#预转换模型)
-- [推理流程](#推理流程)
-- [后端测试情况](#后端测试情况)
-- [故障排查](#故障排查)
-- [文档](#文档)
-- [AI 使用说明](#ai-使用说明)
-- [第三方许可说明](#第三方许可说明)
-- [许可证说明](#许可证说明)
-- [欢迎贡献](#欢迎贡献)
-
 ## 功能特性
 
 | 特性 | 说明 |
@@ -68,8 +54,9 @@
 ### 预编译发布版 (Releases)
 
 所有平台的发布包都只包含 `cosyvoice` 可执行文件与前端/音频依赖，**不捆绑 GGML**——GGML 从 `llama.cpp` release 获取：
+
 1. 从本仓库的 [Releases 页面](https://github.com/Lourdle/cosyvoice.cpp/releases) 下载 `cosyvoice-cli` 或 `cosyvoice-server`。
-2. 下载与硬件和操作系统匹配、且带有 **GGML 1.x**（v1.0.0，2026-11-13 起）的 `llama.cpp` release。
+2. 下载与硬件和操作系统匹配、且带有兼容 GGML 库的 `llama.cpp` release。
 3. 把该 release 中的**全部** GGML 库拷贝到 `cosyvoice` 可执行文件所在目录——`ggml*.dll` / `libggml*.so*` / `libggml*.dylib`，**包含 CPU 变体模块**（`ggml-cpu-<isa>.dll`、`libggml-cpu-<isa>.so`）。后端在运行时从可执行文件所在目录被发现，缺少变体模块会导致二进制没有可用的 CPU 后端。Windows 上还需把同一 release 中的 `libomp.dll` 一并拷贝（GGML CPU 模块链接了它），并安装 VC++ 2015-2022 可再发行组件（`MSVCP140.dll`、`VCRUNTIME140*.dll`）。
 4. 在该目录下运行。macOS 上请用 `cp -a`（或直接解压）拷贝 dylib，以保留带版本号的符号链接链——`libggml.dylib` 是指向 `libggml.<版本>.dylib` 的符号链接。
 
@@ -78,8 +65,6 @@
 > **系统库：** `audio=FFMPEG` 变体会动态链接 `libav*`/`libswresample`，这些库**不**在发布包内——请把四个库放到可执行文件旁（具体文件名见 `DEPENDENCIES.txt`）。Windows 与 Linux 请用 [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases/latest) 里对应的 FFmpeg 9.1 LGPL 共享版；macOS 请用 [ispysoftware/agentdvr-ffmpeg-build](https://github.com/ispysoftware/agentdvr-ffmpeg-build/releases/tag/v9.1) 的 LGPLv3 共享构建，或直接 `brew install ffmpeg`（9.x，GPLv3 构建），让 dyld 回退到它。ICU 在 Linux 与 Windows 的 `icu=ON` 变体中已捆绑；macOS 上请安装 Homebrew 的 `icu4c`。`no_icu` 变体除 GGML 外无其他依赖。每个压缩包内含一个 `DEPENDENCIES.txt`，记录该次构建实际链接的库名与版本（以及 glibc/libstdc++/macOS 底线），直接查它即可，不必猜测。
 
 > **预编译包：** Linux 制品在 Ubuntu 24.04 上用 Clang 20 构建（glibc 2.39 底线，仅支持 glibc；Alpine 等 musl 系统需从源码构建），macOS 包使用 macOS 26 SDK、部署目标 14.0。FFmpeg 从不捆绑（9.1，LGPL 共享版：Windows/Linux 来自 BtbN，macOS 来自 `ispysoftware/agentdvr-ffmpeg-build` 的 LGPLv3 构建——链接名是主版本 soname，因此 Homebrew 的 `ffmpeg` 9.x 也能满足），ICU 在 Linux 与 Windows 上捆绑（版本记录在 `DEPENDENCIES.txt`）、macOS 上取自 Homebrew。每个制品的具体依赖见其压缩包内的 `DEPENDENCIES.txt`（release notes 中有摘要）。这些限制仅针对预编译制品；从源码构建不受其约束（见[从源码构建](#从源码构建)），但 macOS 上若使用更老的部署目标，仍需提供针对该目标构建的 ONNX Runtime（`COSYVOICE_ORT_VERSION` / `ORT_PREBUILT_DIR`）。
-
-> **GGML 版本要求：** 请使用带有 **GGML 1.x** 的 `llama.cpp` release（GGML v1.0.0，2026-11-13 起）。GGML 1.0 剪除了废弃的公开 API，并把库 SONAME 升到 1（`libggml.so.1` / `libggml.1.dylib`），因此 0.x 的库与本构建不兼容：Linux/macOS 上因 SONAME 不匹配而加载失败；Windows 上虽能加载，但算子分派错误（GGML 1.0 移除了旧的 op 枚举项，剩余算子数值整体偏移），会崩溃或产生错误输出。这也覆盖了此前 macOS Metal 的要求——`GGML_OP_PAD` 内核需支持 beg（左侧）填充，上游已在 [ggml-org/llama.cpp#29561](https://github.com/ggml-org/llama.cpp/pull/29561) 加入，所有 1.x 构建均包含。
 
 > **预编译 GGML CUDA 后端已知问题（Issue [#15](https://github.com/Lourdle/cosyvoice.cpp/issues/15)）：** 有用户反馈使用 `llama.cpp` 预编译发布版的 GGML CUDA 后端时，生成的音频存在噪音。测试确认了预编译 GGML CUDA 版本存在此问题，而自行从源码编译的 GGML 则未出现该问题。如果您在使用 CUDA 后端配合预编译 GGML 时遇到噪音，建议将本项目与 GGML 一同从源码编译。如果不想自行编译，也可以直接改用 **Vulkan 后端**——它与 llama.cpp 的预编译 GGML 发布包配合良好，开箱即用。
 
@@ -90,7 +75,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-构建产物在 `build/bin`（可执行文件）和 `build/lib`（库文件）。详细构建选项、服务端特殊要求和后端配置见 [docs/BUILD_zh.md](docs/BUILD_zh.md)。
+构建产物在 `build/bin`（可执行文件）和 `build/lib`（库文件）。详细构建选项、后端配置与故障排查见 [docs/BUILD_zh.md](docs/BUILD_zh.md)。
 
 ## 基本用法
 
@@ -105,14 +90,6 @@ cosyvoice-cli --model model.gguf \
 cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf \
   --text "hello" --output out.wav
 
-# 预编码 prompt_speech，供后续复用
-cosyvoice-cli --frontend-only --speech-tokenizer speech_tokenizer.onnx \
-  --campplus campplus.onnx --prompt-audio ref.wav \
-  --prompt-text "参考文本" --prompt-speech-output prompt_speech.gguf
-
-# 交互模式
-cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf --interactive
-
 # OpenAI 兼容 API 服务，含 WebUI
 cosyvoice-server --model model.gguf \
   --voice-prompt alloy=prompt_alloy.gguf --host 0.0.0.0 --port 8080
@@ -121,43 +98,16 @@ cosyvoice-server --model model.gguf \
 quantize -f model.gguf -o model-q4k.gguf -t Q4_K
 ```
 
-完整命令、参数和示例见 [docs/TOOLS_zh.md](docs/TOOLS_zh.md)。
+完整命令、参数和推理流程见 [docs/TOOLS_zh.md](docs/TOOLS_zh.md)。
 
 ## 预转换模型
 
-下载即用的 GGUF 模型（无需自行转换）：
+下载即用的 GGUF 模型（无需自行转换），包含 Q2_K 到 F16 的预量化变体：
 
 - **ModelScope**：<https://modelscope.cn/models/Lourdle/Fun-CosyVoice3-0.5B-2512-GGUF>
 - **Hugging Face**：<https://huggingface.co/Lourdle/Fun-CosyVoice3-0.5B-2512-GGUF>
 
-上述链接包含 Q2_K 到 F16 的多种量化变体。如需自行转换上游模型权重，见 [docs/CONVERT_zh.md](docs/CONVERT_zh.md)。
-
-## 推理流程
-
-本项目支持两条等价推理路径：
-
-```mermaid
-flowchart TD
-    subgraph E2E ["端到端（前端 + TTS）"]
-        A["参考音频<br/>+ 转录文本"] --> B["前端 (ONNX)<br/>SpeechTokenizer + Campplus"]
-        B --> C["prompt_speech<br/>（编码后的提示语音特征）"]
-        C --> D["TTS<br/>(LLM + Flow + HiFT)"]
-        E["目标文本"] --> D
-        D --> F["输出音频"]
-    end
-
-    subgraph REUSE["复用已保存的 prompt_speech"]
-        G["已保存的 prompt_speech.gguf<br/>（通过 --frontend-only<br/>或 --prompt-speech-output）"] --> H["TTS<br/>(LLM + Flow + HiFT)"]
-        I["目标文本"] --> H
-        H --> J["输出音频"]
-    end
-```
-
-- **路径 1（端到端）**：前端将参考音频编码为 `prompt_speech`（语音 token、音色嵌入、mel 特征），并附带转录文本；然后 TTS 与目标文本合成语音。
-  - `zero-shot` 模式需要 `--prompt-text`；`instruct` / `cross-lingual` 模式忽略它。
-- **路径 2（复用）**：通过 `--frontend-only` / `--prompt-speech-output` 运行一次前端，后续合成跳过 ONNX 模型。适合批量/重复合成。
-
-流式 TTS、DiT KV 缓存与推理 Buffer 策略的详细说明见 [docs/STREAMING_zh.md](docs/STREAMING_zh.md)。
+如需自行转换上游模型权重，见 [docs/CONVERT_zh.md](docs/CONVERT_zh.md)。
 
 ## 后端测试情况
 
@@ -173,16 +123,10 @@ flowchart TD
 | OpenCL | 可运行 | 在 Android 16、Qualcomm Snapdragon 8 Elite 上验证通过。OpenCL 后端缺失大量算子，需卸载到 CPU 运行，频繁切换计算后端导致上下文开支较大，相比 CPU 并未带来显著提速。 |
 | 其它 | 未测试 | |
 
-## 故障排查
-- CMake 找不到 GGML：设置 `-DGGML_SOURCE_DIR=...`，或使用默认 `vendor/ggml` 并确保本机可用 Git（用于自动克隆）。另见 [docs/BUILD_zh.md](docs/BUILD_zh.md)。
-- ICU/ONNX Runtime 检测失败：可安装系统包（适用平台），或将预编译文件放到 `<build_dir>/_deps/icu` 与 `<build_dir>/_deps/onnxruntime`。
-- Windows 运行时缺库：检查 `build/bin` 下是否存在构建后复制的依赖 DLL。
-- 运行时调优开关（SIMD 层级、权重缓冲大小、HiFT 日志、mel 导出）：见 [docs/ENVIRONMENT_zh.md](docs/ENVIRONMENT_zh.md)。
-- 后端相关情况见[后端测试情况](#后端测试情况)。
-
 ## 文档
-- **构建指南：** [docs/BUILD_zh.md](docs/BUILD_zh.md)
-- **工具说明：** [docs/TOOLS_zh.md](docs/TOOLS_zh.md)
+
+- **构建指南 / 故障排查：** [docs/BUILD_zh.md](docs/BUILD_zh.md)
+- **工具说明（CLI、server、量化、推理流程）：** [docs/TOOLS_zh.md](docs/TOOLS_zh.md)
 - **流式 TTS / DiT KV 缓存 / Buffer 策略：** [docs/STREAMING_zh.md](docs/STREAMING_zh.md)
 - **模型转 GGUF：** [docs/CONVERT_zh.md](docs/CONVERT_zh.md)
 - **环境变量：** [docs/ENVIRONMENT_zh.md](docs/ENVIRONMENT_zh.md)
@@ -203,15 +147,8 @@ flowchart TD
 ## 许可证说明
 - **本仓库代码**：MIT（见 `LICENSE`）。
 - **上游参考**：原始 CosyVoice 项目代码与模型为 Apache-2.0。
+- **GGUF 模型产物**：发布的模型文件继续保持 Apache-2.0，见 [MODEL_LICENSE.md](MODEL_LICENSE.md)。
 - **实现说明**：本仓库是基于模型架构与推理行为的独立 C++/GGML 重实现，并非官方 fork 或官方发布。
-- **GGUF 模型产物**：发布的模型文件继续保持 Apache-2.0。下载链接见[预转换模型](#预转换模型)。
-- **模型许可证文件**：[MODEL_LICENSE.md](MODEL_LICENSE.md)
 
 ## 欢迎贡献
-欢迎提交 Issue 和 Pull Request，尤其是：
-- 后端稳定性修复
-- 跨平台正确性改进
-- 性能与内存优化
-- 文档与工具改进
-
-如果根因在 GGML，请优先向上游 GGML 提交修复补丁。
+欢迎提交 Issue 和 Pull Request，尤其是后端稳定性修复、跨平台正确性改进、性能与内存优化，以及文档与工具改进。如果根因在 GGML，请优先向上游 GGML 提交修复补丁。

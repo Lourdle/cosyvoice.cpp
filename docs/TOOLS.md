@@ -1,5 +1,32 @@
 ﻿# Tooling Guide
 
+## Inference Pipeline
+
+This project supports two equivalent inference paths:
+
+```mermaid
+flowchart TD
+    subgraph E2E ["End-to-end (Frontend + TTS)"]
+        A["Reference Audio<br/>+ Transcript"] --> B["Frontend (ONNX)<br/>SpeechTokenizer + Campplus"]
+        B --> C["prompt_speech<br/>(encoded prompt-speech features)"]
+        C --> D["TTS<br/>(LLM + Flow + HiFT)"]
+        E["Target Text"] --> D
+        D --> F["Output Audio"]
+    end
+
+    subgraph REUSE["Reuse Saved prompt_speech"]
+        G["Saved prompt_speech.gguf<br/>(from --frontend-only<br/>or --prompt-speech-output)"] --> H["TTS<br/>(LLM + Flow + HiFT)"]
+        I["Target Text"] --> H
+        H --> J["Output Audio"]
+    end
+```
+
+- **Path 1 (end-to-end)**: The frontend encodes the reference audio into `prompt_speech` (speech tokens, speaker embedding, mel features) together with the transcript; TTS then synthesizes with the target text.
+  - `zero-shot` mode requires `--prompt-text`; `instruct` and `cross-lingual` modes ignore it.
+- **Path 2 (reuse)**: Run frontend once via `--frontend-only` / `--prompt-speech-output`, then skip it for all subsequent synthesis. This avoids re-running the ONNX model each time.
+
+For details on streaming TTS, the DiT KV cache, and inference buffer policies, see [STREAMING.md](STREAMING.md).
+
 ## Quantization Tool (`tools/quantize`)
 Executable name: `quantize`
 
