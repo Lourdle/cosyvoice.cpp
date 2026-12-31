@@ -189,6 +189,7 @@ enum OptionID {
     OPT_BACKEND,
     OPT_THREADS,
     OPT_SEED,
+    OPT_FORCE_F32,
     OPT_TEXT,
     OPT_TEXT_FILE,
     OPT_CORPUS_FILE,
@@ -213,6 +214,7 @@ static const OptionDef s_options[OPT_COUNT] = {
     { "--backend",        'b', 1, "GGML backend name. Default: auto (best available)." },
     { "--threads",        't', 1, "CPU threads for the backend. Default: 4." },
     { "--seed",           's', 1, "Sampler and noise generator seed. Default: 42." },
+    { "--force-f32",      'f', 1, "F32 accumulation mask for newly built graphs. Accepts none, default, all, a comma list of llm,flow,hift,attention,flash-attention, or a decimal/0x mask. Default: default (attention,flash-attention)." },
     { "--text",           'T', 1, "Calibration text, zero-shot (repeatable)." },
     { "--text-file",      'F', 1, "Calibration text file, one zero-shot sample per non-empty line (repeatable)." },
     { "--corpus-file",    'C', 1, "Calibration corpus file (repeatable). TSV lines: 'zs<TAB>text', 'xl<TAB>text' or 'instr<TAB>instruction<TAB>text'. UTF-8, '#' comments allowed." },
@@ -294,6 +296,7 @@ struct options
     std::string backend = "auto";
     uint32_t threads = 4;
     uint32_t seed = 42;
+    uint32_t force_f32_mask = COSYVOICE_FORCE_F32_DEFAULT;
     std::vector<calibration_sample> samples;
     std::vector<std::string> text_files;
     std::vector<std::string> corpus_files;
@@ -747,6 +750,13 @@ int tool_entry(int argc, char** argv)
                 case OPT_SEED:
                     if (!parse_uint32(v, arg, opt.seed)) return 1;
                     break;
+                case OPT_FORCE_F32:
+                    if (!parse_force_f32_mask_arg(v, &opt.force_f32_mask))
+                    {
+                        fprintf(stderr, "Error: invalid --force-f32 value \"%s\". Use none, default, all, a comma list of llm,flow,hift,attention,flash-attention, or a decimal/0x mask.\n", v);
+                        return 1;
+                    }
+                    break;
                 case OPT_TEXT:
                     opt.samples.push_back({ sample_mode::zero_shot, {}, v });
                     opt.text_files.push_back("inline");
@@ -818,8 +828,9 @@ int tool_entry(int argc, char** argv)
         return 1;
     }
 
-    printf("cosyvoice-imatrix: model=%s backend=%s mode=%s samples=%zu seed=%u\n",
-        opt.model, opt.backend.c_str(), opt.llm_only ? "llm-only" : "full", opt.samples.size(), opt.seed);
+    printf("cosyvoice-imatrix: model=%s backend=%s mode=%s samples=%zu seed=%u force_f32=%s\n",
+        opt.model, opt.backend.c_str(), opt.llm_only ? "llm-only" : "full", opt.samples.size(), opt.seed,
+        force_f32_mask_to_string(opt.force_f32_mask).c_str());
 
     if (!cosyvoice_init_runtime(nullptr, 0))
     {
@@ -848,6 +859,11 @@ int tool_entry(int argc, char** argv)
     if (!ctx)
     {
         fprintf(stderr, "Error: failed to load the model \"%s\".\n", opt.model);
+        return 1;
+    }
+    if (!cosyvoice_set_force_f32_mask(ctx.get(), opt.force_f32_mask))
+    {
+        fprintf(stderr, "Error: failed to apply --force-f32 mask.\n");
         return 1;
     }
 
