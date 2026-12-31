@@ -11,6 +11,7 @@
     #include "cosyvoice-audio.h"
 #endif
 
+#include <charconv>
 #include <cstdio>
 #include <format>
 #include <memory>
@@ -191,6 +192,100 @@ inline bool parse_inference_buffer_policy_arg(const std::string& value, cosyvoic
     else
         return false;
     return true;
+}
+
+inline bool parse_force_f32_mask_arg(std::string_view value, uint32_t* result)
+{
+    const auto text = trim_copy(std::string(value));
+    if (text.empty())
+        return false;
+
+    const auto lowered = to_lower(text);
+    uint32_t mask = 0;
+
+    if (lowered == "none")
+        mask = 0;
+    else if (lowered == "default")
+        mask = COSYVOICE_FORCE_F32_DEFAULT;
+    else if (lowered == "all")
+        mask = COSYVOICE_FORCE_F32_ALL;
+    else
+    {
+        const bool is_hex = lowered.size() > 2 && lowered[0] == '0' && lowered[1] == 'x';
+        const bool is_numeric = is_hex || (!lowered.empty() && std::isdigit(static_cast<unsigned char>(lowered[0])) != 0);
+        if (is_numeric)
+        {
+            const std::string_view digits = is_hex ? std::string_view(lowered).substr(2) : std::string_view(lowered);
+            if (digits.empty())
+                return false;
+            const auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), mask, is_hex ? 16 : 10);
+            if (ec != std::errc{} || ptr != digits.data() + digits.size())
+                return false;
+        }
+        else
+        {
+            size_t start = 0;
+            while (true)
+            {
+                const auto comma = lowered.find(',', start);
+                const auto token = trim_copy(lowered.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+                if (token.empty())
+                    return false;
+
+                if (token == "llm")
+                    mask |= COSYVOICE_FORCE_F32_LLM;
+                else if (token == "flow")
+                    mask |= COSYVOICE_FORCE_F32_FLOW;
+                else if (token == "hift")
+                    mask |= COSYVOICE_FORCE_F32_HIFT;
+                else if (token == "attention")
+                    mask |= COSYVOICE_FORCE_F32_ATTENTION;
+                else if (token == "flash-attention" || token == "flash_attention")
+                    mask |= COSYVOICE_FORCE_F32_FLASH_ATTENTION;
+                else
+                    return false;
+
+                if (comma == std::string::npos)
+                    break;
+                start = comma + 1;
+            }
+        }
+    }
+
+    if ((mask & ~COSYVOICE_FORCE_F32_ALL) != 0)
+        return false;
+    *result = mask;
+    return true;
+}
+
+inline std::string force_f32_mask_to_string(uint32_t mask)
+{
+    if (mask == 0)
+        return "none";
+
+    std::string result;
+    auto add = [&](uint32_t bit, const char* name)
+    {
+        if ((mask & bit) == 0)
+            return;
+        if (!result.empty())
+            result += ",";
+        result += name;
+    };
+    add(COSYVOICE_FORCE_F32_LLM, "llm");
+    add(COSYVOICE_FORCE_F32_FLOW, "flow");
+    add(COSYVOICE_FORCE_F32_HIFT, "hift");
+    add(COSYVOICE_FORCE_F32_ATTENTION, "attention");
+    add(COSYVOICE_FORCE_F32_FLASH_ATTENTION, "flash-attention");
+
+    const uint32_t unknown = mask & ~COSYVOICE_FORCE_F32_ALL;
+    if (unknown != 0)
+    {
+        if (!result.empty())
+            result += ",";
+        result += std::format("0x{:X}", unknown);
+    }
+    return result;
 }
 
 inline const char* inference_buffer_policy_to_string(cosyvoice_inference_buffer_policy_t policy)
