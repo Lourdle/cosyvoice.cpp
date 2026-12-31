@@ -267,6 +267,17 @@ typedef int (*cosyvoice_llm_sampler_t)(
 #define COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION           (1u << 6)
 
 /**
+ * @brief Bit flags for cosyvoice_set_force_f32_mask().
+ */
+#define COSYVOICE_FORCE_F32_LLM             (1u << 0)
+#define COSYVOICE_FORCE_F32_FLOW            (1u << 1)
+#define COSYVOICE_FORCE_F32_HIFT            (1u << 2)
+#define COSYVOICE_FORCE_F32_ATTENTION       (1u << 3)
+#define COSYVOICE_FORCE_F32_FLASH_ATTENTION (1u << 4)
+#define COSYVOICE_FORCE_F32_ALL             (COSYVOICE_FORCE_F32_LLM | COSYVOICE_FORCE_F32_FLOW | COSYVOICE_FORCE_F32_HIFT | COSYVOICE_FORCE_F32_ATTENTION | COSYVOICE_FORCE_F32_FLASH_ATTENTION)
+#define COSYVOICE_FORCE_F32_DEFAULT         (COSYVOICE_FORCE_F32_ATTENTION | COSYVOICE_FORCE_F32_FLASH_ATTENTION)
+
+/**
  * @brief Sentinel for `cosyvoice_model_params_t::sched_reserve_frames`.
  *
  * Derive the reservation length from `n_max_seq * token_mel_ratio` at load
@@ -596,6 +607,21 @@ COSYVOICE_API const char*         cosyvoice_get_architecture(cosyvoice_context_t
  * @brief Query whether the backend appears to use unified memory (UMA).
  */
 COSYVOICE_API bool                cosyvoice_is_backend_uma(cosyvoice_context_t ctx);
+
+// ----------------------------------------------------------------------------
+// Compute Precision API
+// ----------------------------------------------------------------------------
+
+/**
+ * @brief Get the mask controlling which scopes force F32 accumulation.
+ */
+COSYVOICE_API uint32_t cosyvoice_get_force_f32_mask(cosyvoice_context_t ctx);
+
+/**
+ * @brief Set the mask controlling which scopes force F32 accumulation.
+ * @return True if all bits in `mask` are valid, otherwise false.
+ */
+COSYVOICE_API bool     cosyvoice_set_force_f32_mask(cosyvoice_context_t ctx, uint32_t mask);
 
 // ----------------------------------------------------------------------------
 // Generation Configuration API

@@ -1106,6 +1106,16 @@ bool cosyvoice_is_backend_uma(cosyvoice_context_t ctx)
     return ctx->is_backend_uma();
 }
 
+uint32_t cosyvoice_get_force_f32_mask(cosyvoice_context_t ctx)
+{
+    return ctx->get_force_f32_mask();
+}
+
+bool cosyvoice_set_force_f32_mask(cosyvoice_context_t ctx, uint32_t mask)
+{
+    return ctx->set_force_f32_mask(mask);
+}
+
 void cosyvoice_llm_set_sampler(cosyvoice_context_t ctx, cosyvoice_llm_sampler_t sampler, void* sampler_ctx)
 {
     return ctx->llm_set_sampler(sampler, sampler_ctx);

@@ -55,6 +55,12 @@ struct ggml_cgraph_node_iterator
     int n_nodes;
 };
 
+inline void cosyvoice_force_graph_f32(ggml_cgraph* gf)
+{
+    for (auto node : ggml_cgraph_node_iterator(gf))
+        ggml_prec_set_acc(node, GGML_PREC_F32);
+}
+
 struct matrix
 {
     matrix() : shape{ 0, 0 }, stride(0), data(nullptr) {}

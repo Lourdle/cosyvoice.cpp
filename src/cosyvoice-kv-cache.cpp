@@ -372,6 +372,7 @@ void cosyvoice_kv_cache::update_cache(ggml_context* ctx0, ggml_cgraph* gf, ggml_
         v_view = ggml_set_rows(ctx0, v_view, v, v_idxs);
 
         layer.v_view = ggml_view_4d(ctx0, v_view, cur_len + seq_len, head_dim, num_heads, n_batch, layer.v->nb[1], head_dim * layer.v->nb[1], layer.v->nb[2], 0);
+        layer.v_view = ggml_permute(ctx0, layer.v_view, 1, 0, 2, 3);
     }
 
     k = layer.k_view;
@@ -401,25 +402,6 @@ void cosyvoice_kv_cache::set_input_v_idxs(ggml_backend_t backend, const int32_t*
     }
 
     ggml_backend_tensor_set_async(backend, v_idxs, v_idxs_data->data(), 0, v_idxs_data->size() * sizeof(int32_t));
-}
-
-ggml_tensor* cosyvoice_kv_cache::attention_forward(ggml_context* ctx0, ggml_tensor* query_states, ggml_tensor* key_states, ggml_tensor* value_states, ggml_tensor* attention_mask) const
-{
-    if (fattn)
-    {
-        auto attn_output = ggml_flash_attn_ext(ctx0, query_states, key_states, value_states, attention_mask, 1.f / std::sqrt(static_cast<float>(key_states->ne[0])), 0.f, 0.f);
-        ggml_prec_set_acc(attn_output, GGML_PREC_F32);
-        return attn_output;
-    }
-    else
-    {
-        auto attn_scores = ggml_mul_mat(ctx0, key_states, query_states);
-        ggml_prec_set_acc(attn_scores, GGML_PREC_F32);
-        auto attn_weights = ggml_soft_max_ext_inplace(ctx0, attn_scores, attention_mask, 1.f / std::sqrt(static_cast<float>(key_states->ne[0])), 0.f);
-        auto attn_output = ggml_mul_mat(ctx0, value_states, attn_weights);
-        attn_output = ggml_permute(ctx0, attn_output, 0, 2, 1, 3);
-        return ggml_cont(ctx0, attn_output);
-    }
 }
 
 void cosyvoice_kv_cache::shift_kv_node_pos(uint32_t shift_pos)

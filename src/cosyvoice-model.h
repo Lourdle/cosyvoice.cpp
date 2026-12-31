@@ -10,6 +10,7 @@
 
 #include <ggml-cpp.h>
 
+#include <atomic>
 #include <mutex>
 #include <condition_variable>
 #include <random>
@@ -45,6 +46,7 @@ struct cosyvoice_model_shared
     ggml_backend_buffer_ptr cpu_buffer;
 
     cosyvoice_model_params_t params;
+    std::atomic<uint32_t> force_f32_mask;
     ggml_backend_op_capabilities op_caps;
     bool backend_uma;
     int hift_overlap;
@@ -97,6 +99,7 @@ struct cosyvoice_worker_context
     // (streaming chunks), so it lives on the worker as well.
     vector<int> emitted_tokens;
     uint32_t silent_run{0};
+    uint32_t llm_graph_precision_mask{0};
 
     cosyvoice_kv_cache llm_kv_cache;
     cosyvoice_kv_cache dit_kv_cache;
@@ -203,6 +206,8 @@ struct cosyvoice_model : virtual cosyvoice_model_context, virtual cosyvoice_obje
     void get_model_params(cosyvoice_model_params_t* params) override;
     const char* get_architecture() override;
     bool is_backend_uma() override;
+    uint32_t get_force_f32_mask() override;
+    bool set_force_f32_mask(uint32_t mask) override;
 
     void llm_get_sampler(cosyvoice_llm_sampler_t* sampler, void** sampler_ctx) override;
     void llm_set_sampler(cosyvoice_llm_sampler_t sampler, void* sampler_ctx) override;

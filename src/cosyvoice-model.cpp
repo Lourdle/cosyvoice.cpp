@@ -43,7 +43,7 @@ static float* cosyvoice_default_noise_callback(
 }
 
 cosyvoice_model_shared::cosyvoice_model_shared(const cosyvoice_model_params_t& params)
-    : ctx(nullptr), params(params), backend_uma(false), rand_noise_len(0), n_buffers(0), noise_callback(nullptr), noise_callback_ctx(nullptr) {}
+    : ctx(nullptr), params(params), force_f32_mask(COSYVOICE_FORCE_F32_DEFAULT), backend_uma(false), rand_noise_len(0), n_buffers(0), noise_callback(nullptr), noise_callback_ctx(nullptr) {}
 
 cosyvoice_worker_context::cosyvoice_worker_context(ggml_backend_t backend)
     : backend(backend), cpu_backend(backend),
@@ -143,6 +143,19 @@ cosyvoice_model::cosyvoice_model(ggml_backend_t backend, const cosyvoice_model_p
     }
 
     worker = workers;
+}
+
+uint32_t cosyvoice_model::get_force_f32_mask()
+{
+    return shared->force_f32_mask.load(std::memory_order_relaxed);
+}
+
+bool cosyvoice_model::set_force_f32_mask(uint32_t mask)
+{
+    if (mask & ~COSYVOICE_FORCE_F32_ALL)
+        return false;
+    shared->force_f32_mask.store(mask, std::memory_order_relaxed);
+    return true;
 }
 
 bool cosyvoice_model::using_builtin_sampler() const

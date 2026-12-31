@@ -30,7 +30,10 @@ static ggml_tensor* head_view(ggml_context* ctx, ggml_tensor* x, int64_t dim, in
     return ggml_view_3d(ctx, x, head_dim, num_heads, x->ne[1], head_dim * x->nb[0], x->nb[1], 0);
 }
 
-static ggml_tensor* build_qwen2_decoder_layer(const Qwen2DecoderLayer& layer, ggml_context* ctx0, ggml_cgraph* gf, ggml_tensor* hidden_states, ggml_tensor* position_ids, cosyvoice_kv_cache& kv_cache, ggml_tensor* attention_mask, float rope_theta, float rms_norm_eps, int num_attention_heads, int num_key_value_heads, int layer_idx, bool last_token_only = false)
+static constexpr uint32_t cosyvoice_llm_precision_mask =
+    COSYVOICE_FORCE_F32_LLM | COSYVOICE_FORCE_F32_ATTENTION | COSYVOICE_FORCE_F32_FLASH_ATTENTION;
+
+static ggml_tensor* build_qwen2_decoder_layer(const Qwen2DecoderLayer& layer, ggml_context* ctx0, ggml_cgraph* gf, ggml_tensor* hidden_states, ggml_tensor* position_ids, cosyvoice_kv_cache& kv_cache, ggml_tensor* attention_mask, float rope_theta, float rms_norm_eps, int num_attention_heads, int num_key_value_heads, int layer_idx, bool last_token_only, bool fattn, uint32_t force_f32_mask)
 {
     auto residual = hidden_states;
     hidden_states = layer.input_layernorm.build_cgraph(ctx0, hidden_states, rms_norm_eps);
@@ -85,7 +88,7 @@ static ggml_tensor* build_qwen2_decoder_layer(const Qwen2DecoderLayer& layer, gg
     kv_cache.update_cache(ctx0, gf, key_states, value_states, position_ids, static_cast<int>(layer_idx));
     query_states = ggml_permute(ctx0, query_states, 0, 2, 1, 3);
 
-    ggml_tensor* attn_output = kv_cache.attention_forward(ctx0, query_states, key_states, value_states, attention_mask);
+    ggml_tensor* attn_output = cosyvoice_attention_forward(ctx0, query_states, key_states, value_states, attention_mask, fattn, force_f32_mask);
     attn_output = ggml_reshape_2d(
         ctx0, attn_output,
         attn_output->ne[0] * attn_output->ne[1],
@@ -210,6 +213,7 @@ bool cosyvoice_model_3::llm_prefill(
     uint32_t n_tokens
 )
 {
+    const auto force_f32_mask = shared->force_f32_mask.load(std::memory_order_relaxed);
     auto kv_cache = &worker->llm_kv_cache;
     auto total_len = n_tokens + kv_cache->cur_len;
     if (total_len > shared->params.n_max_seq - 1) return false;
@@ -232,7 +236,8 @@ bool cosyvoice_model_3::llm_prefill(
     auto& llm_probs = worker->llm_probs;
     if (gf && llm_input && !llm_probs
         && llm_input->type == type && n_tokens == llm_input->ne[1]
-        && kv_cache->can_reuse() && !causal_mask)
+        && kv_cache->can_reuse() && !causal_mask
+        && worker->llm_graph_precision_mask == (force_f32_mask & cosyvoice_llm_precision_mask))
     {
         set_llm_tensor_async(worker, position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, n_tokens * sizeof(int32_t));
         set_llm_tensor_async(worker, llm_input, data, 0, ggml_nbytes(llm_input));
@@ -275,7 +280,7 @@ bool cosyvoice_model_3::llm_prefill(
                 llm.rope_theta,
                 llm.rms_norm_eps,
                 num_attention_heads, num_key_value_heads,
-                i);
+                i, false, shared->params.llm_use_flash_attn, force_f32_mask);
 
         // Final layer.
         const auto& layer = llm.layers.back();
@@ -290,6 +295,9 @@ bool cosyvoice_model_3::llm_prefill(
         key_states = ggml_rope_ext(ctx0, key_states, position_ids, nullptr, static_cast<int>(key_states->ne[0]), GGML_ROPE_TYPE_NEOX, 0, llm.rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
 
         kv_cache->update_cache(ctx0, gf, key_states, value_states, position_ids, static_cast<int>(llm.layers.size() - 1));
+        if (force_f32_mask & COSYVOICE_FORCE_F32_LLM)
+            cosyvoice_force_graph_f32(gf);
+        worker->llm_graph_precision_mask = force_f32_mask & cosyvoice_llm_precision_mask;
 
         if (causal_mask)
         {
@@ -325,6 +333,7 @@ bool cosyvoice_model_3::llm_prefill_logits(
 {
     if (n_tokens == 1) return llm_decode(type, data);
 
+    const auto force_f32_mask = shared->force_f32_mask.load(std::memory_order_relaxed);
     auto kv_cache = &worker->llm_kv_cache;
     auto total_len = n_tokens + kv_cache->cur_len;
     if (total_len > shared->params.n_max_seq - 1) return false;
@@ -376,9 +385,12 @@ bool cosyvoice_model_3::llm_prefill_logits(
             llm.rope_theta,
             llm.rms_norm_eps,
             num_attention_heads, num_key_value_heads,
-            i, i + 1 == end);
+            i, i + 1 == end, shared->params.llm_use_flash_attn, force_f32_mask);
 
     build_probs_tail(worker, shared, cv3_shared, ctx0, gf, hidden_states);
+    if (force_f32_mask & COSYVOICE_FORCE_F32_LLM)
+        cosyvoice_force_graph_f32(gf);
+    worker->llm_graph_precision_mask = force_f32_mask & cosyvoice_llm_precision_mask;
 
     causal_mask->buffer = nullptr;
     causal_mask->data = nullptr;
@@ -427,6 +439,7 @@ bool cosyvoice_model_3::llm_full_forward(
     if (logits_out && logits_capacity < static_cast<uint64_t>(n_tokens) * vocab)
         return false;
 
+    const auto force_f32_mask = shared->force_f32_mask.load(std::memory_order_relaxed);
     auto* kv_cache = &worker->llm_kv_cache;
 
     const auto total_len = n_tokens + kv_cache->cur_len;
@@ -473,11 +486,14 @@ bool cosyvoice_model_3::llm_full_forward(
             llm.rope_theta,
             llm.rms_norm_eps,
             num_attention_heads, num_key_value_heads,
-            i, /*last_token_only=*/false);
+            i, /*last_token_only=*/false, shared->params.llm_use_flash_attn, force_f32_mask);
 
     hidden_states = llm.norm.build_cgraph(ctx0, hidden_states, llm.rms_norm_eps);
     auto* logits = llm.llm_decoder.build_cgraph(ctx0, hidden_states);
     ggml_build_forward_expand(gf, logits);
+    if (force_f32_mask & COSYVOICE_FORCE_F32_LLM)
+        cosyvoice_force_graph_f32(gf);
+    worker->llm_graph_precision_mask = force_f32_mask & cosyvoice_llm_precision_mask;
 
     causal_mask->buffer = nullptr;
     causal_mask->data = nullptr;
@@ -507,6 +523,7 @@ bool cosyvoice_model_3::llm_full_forward(
 
 bool cosyvoice_model_3::llm_decode(ggml_type type, const void* data)
 {
+    const auto force_f32_mask = shared->force_f32_mask.load(std::memory_order_relaxed);
     auto kv_cache = &worker->llm_kv_cache;
     if (kv_cache->cur_len + 1 > shared->params.n_max_seq) return false;
 
@@ -518,7 +535,8 @@ bool cosyvoice_model_3::llm_decode(ggml_type type, const void* data)
     auto& llm_probs = worker->llm_probs;
     if (gf && llm_input && llm_probs
         && llm_input->type == type && 1 == llm_input->ne[1]
-        && kv_cache->can_reuse())
+        && kv_cache->can_reuse()
+        && worker->llm_graph_precision_mask == (force_f32_mask & cosyvoice_llm_precision_mask))
     {
         set_llm_tensor_async(worker, position_ids, shared->full_position_ids.get() + kv_cache->cur_len, 0, sizeof(int32_t));
         set_llm_tensor_async(worker, llm_input, data, 0, ggml_nbytes(llm_input));
@@ -558,9 +576,12 @@ bool cosyvoice_model_3::llm_decode(ggml_type type, const void* data)
                 llm.rope_theta,
                 llm.rms_norm_eps,
                 num_attention_heads, num_key_value_heads,
-                i);
+                i, false, shared->params.llm_use_flash_attn, force_f32_mask);
 
         build_probs_tail(worker, shared, cv3_shared, ctx0, gf, hidden_states);
+        if (force_f32_mask & COSYVOICE_FORCE_F32_LLM)
+            cosyvoice_force_graph_f32(gf);
+        worker->llm_graph_precision_mask = force_f32_mask & cosyvoice_llm_precision_mask;
 
         if (!ggml_backend_sched_alloc_graph(worker->sched.get(), gf))
         {

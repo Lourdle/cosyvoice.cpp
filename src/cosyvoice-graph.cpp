@@ -543,7 +543,29 @@ ggml_tensor* Attention::build_q(ggml_context* ctx, ggml_tensor* x) const
     }
 }
 
-ggml_tensor* Attention::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* position_ids, int64_t cut_len, cosyvoice_kv_cache* kv_cache, ggml_cgraph* gf, ggml_tensor* attn_mask, int layer_idx) const
+ggml_tensor* cosyvoice_attention_forward(ggml_context* ctx, ggml_tensor* query, ggml_tensor* key, ggml_tensor* value, ggml_tensor* attention_mask, bool fattn, uint32_t force_f32_mask)
+{
+    const auto scale = 1.f / std::sqrt(static_cast<float>(key->ne[0]));
+    if (fattn)
+    {
+        auto attn_output = ggml_flash_attn_ext(ctx, query, key, value, attention_mask, scale, 0.f, 0.f);
+        if (force_f32_mask & COSYVOICE_FORCE_F32_FLASH_ATTENTION)
+            ggml_prec_set_acc(attn_output, GGML_PREC_F32);
+        return attn_output;
+    }
+
+    value = ggml_permute(ctx, value, 1, 0, 2, 3);
+    value = ggml_cont(ctx, value);
+    auto attn_scores = ggml_mul_mat(ctx, key, query);
+    if (force_f32_mask & COSYVOICE_FORCE_F32_ATTENTION)
+        ggml_prec_set_acc(attn_scores, GGML_PREC_F32);
+    auto attn_weights = ggml_soft_max_ext_inplace(ctx, attn_scores, attention_mask, scale, 0.f);
+    auto attn_output = ggml_mul_mat(ctx, value, attn_weights);
+    attn_output = ggml_permute(ctx, attn_output, 0, 2, 1, 3);
+    return ggml_cont(ctx, attn_output);
+}
+
+ggml_tensor* Attention::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* position_ids, int64_t cut_len, cosyvoice_kv_cache* kv_cache, ggml_cgraph* gf, ggml_tensor* attn_mask, int layer_idx, uint32_t force_f32_mask) const
 {
     const auto full_seq_len = position_ids->ne[0];
     const auto seq_len = full_seq_len - (cut_len > 0 ? cut_len : 0);
@@ -597,35 +619,18 @@ ggml_tensor* Attention::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_ten
     if (attn_mask && cut_len > 0)
         attn_mask = ggml_view_2d(ctx, attn_mask, attn_mask->ne[0], attn_mask->ne[1] - cut_len, attn_mask->nb[1], attn_mask->nb[1] * cut_len);
 
-    ggml_tensor* attn_output;
     query = ggml_permute(ctx, query, 0, 2, 1, 3);
     if (kv_cache)
     {
         kv_cache->update_cache(ctx, gf, key, value, original_position_ids, layer_idx);
-        attn_output = kv_cache->attention_forward(ctx, query, key, value, attn_mask);
     }
     else
     {
         key = ggml_permute(ctx, key, 0, 2, 1, 3);
         value = ggml_permute(ctx, value, 0, 2, 1, 3);
-
-        if (fattn)
-        {
-            attn_output = ggml_flash_attn_ext(ctx, query, key, value, attn_mask, 1.f / std::sqrt(static_cast<float>(head_dim)), 0.f, 0.f);
-            ggml_prec_set_acc(attn_output, GGML_PREC_F32);
-        }
-        else
-        {
-            value = ggml_permute(ctx, value, 1, 0, 2, 3);
-            value = ggml_cont(ctx, value);
-            auto attn_scores = ggml_mul_mat(ctx, key, query);
-            ggml_prec_set_acc(attn_scores, GGML_PREC_F32);
-            auto attn_weights = ggml_soft_max_ext_inplace(ctx, attn_scores, attn_mask, 1.f / std::sqrt(static_cast<float>(head_dim)), 0.f);
-            attn_output = ggml_mul_mat(ctx, value, attn_weights);
-            attn_output = ggml_permute(ctx, attn_output, 0, 2, 1, 3);
-            attn_output = ggml_cont(ctx, attn_output);
-        }
     }
+
+    auto attn_output = cosyvoice_attention_forward(ctx, query, key, value, attn_mask, fattn, force_f32_mask);
     x = ggml_reshape_3d(ctx,
         attn_output,
         attn_output->ne[0] * attn_output->ne[1],
@@ -644,11 +649,11 @@ ggml_tensor* FeedForward::build_cgraph(ggml_context* ctx, ggml_tensor* x) const
     return x;
 }
 
-ggml_tensor* DiTBlock::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* time_emb, ggml_tensor* position_ids, int64_t cut_len, cosyvoice_kv_cache* kv_cache, ggml_cgraph* gf, ggml_tensor* attn_mask, int layer_idx) const
+ggml_tensor* DiTBlock::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* time_emb, ggml_tensor* position_ids, int64_t cut_len, cosyvoice_kv_cache* kv_cache, ggml_cgraph* gf, ggml_tensor* attn_mask, int layer_idx, uint32_t force_f32_mask) const
 {
     auto [norm, gate_msa, shift_mlp, scale_mlp, gate_mlp] = attn_norm.build_cgraph(ctx, x, time_emb);
 
-    auto attn_output = attn.build_cgraph(ctx, norm, position_ids, cut_len, kv_cache, gf, attn_mask, layer_idx);
+    auto attn_output = attn.build_cgraph(ctx, norm, position_ids, cut_len, kv_cache, gf, attn_mask, layer_idx, force_f32_mask);
     gate_msa = unsqueeze(ctx, gate_msa, 1);
     attn_output = ggml_mul(ctx, attn_output, gate_msa);
     if (cut_len > 0)
@@ -676,7 +681,7 @@ ggml_tensor* AdaLayerNorm_Final::build_cgraph(ggml_context* ctx, ggml_tensor* x,
     return x;
 }
 
-ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* mu, ggml_tensor* t, ggml_tensor* spks, ggml_tensor* cond, int64_t cut_len, ggml_tensor*& ref_position_ids, ggml_backend_op_capabilities capabilities, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_cgraph* gf, ggml_tensor* history, ggml_tensor** projected) const
+ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* mu, ggml_tensor* t, ggml_tensor* spks, ggml_tensor* cond, int64_t cut_len, ggml_tensor*& ref_position_ids, ggml_backend_op_capabilities capabilities, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_cgraph* gf, ggml_tensor* history, ggml_tensor** projected, uint32_t force_f32_mask) const
 {
     t = ggml_silu(ctx, time_embed.build_cgraph(ctx, t));
     x = input_embed.build_cgraph(ctx, x, cond, mu, spks, capabilities, history, projected);
@@ -699,9 +704,9 @@ ggml_tensor* DiT::build_cgraph(ggml_context* ctx, ggml_tensor* x, ggml_tensor* m
     }
 
     for (int i = 0; i < static_cast<int>(transformer_blocks.size()) - 1; ++i)
-        x = transformer_blocks[i].build_cgraph(ctx, x, t, position_ids, 0, kv_cache, gf, mask, i);
+        x = transformer_blocks[i].build_cgraph(ctx, x, t, position_ids, 0, kv_cache, gf, mask, i, force_f32_mask);
     // Apply `cut_len` only on the final block.
-    x = transformer_blocks.back().build_cgraph(ctx, x, t, position_ids, cut_len, kv_cache, gf, mask, static_cast<int>(transformer_blocks.size()) - 1);
+    x = transformer_blocks.back().build_cgraph(ctx, x, t, position_ids, cut_len, kv_cache, gf, mask, static_cast<int>(transformer_blocks.size()) - 1, force_f32_mask);
 
     x = norm_out.build_cgraph(ctx, x, t);
 
@@ -744,7 +749,7 @@ std::array<float, 2> CausalConditionalCFM::get_t_and_dt(int step) const
     return { t, dt };
 }
 
-ggml_tensor* CausalConditionalCFM::build_cgraph_one_step(ggml_context* ctx, const DiTContext& ditctx, int step, ggml_backend_op_capabilities capabilities, int64_t cut_len, ggml_tensor*& t_tensor, ggml_tensor*& position_ids, ggml_cgraph* gf, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_tensor* history, ggml_tensor** projected) const
+ggml_tensor* CausalConditionalCFM::build_cgraph_one_step(ggml_context* ctx, const DiTContext& ditctx, int step, ggml_backend_op_capabilities capabilities, int64_t cut_len, ggml_tensor*& t_tensor, ggml_tensor*& position_ids, ggml_cgraph* gf, cosyvoice_kv_cache* kv_cache, ggml_tensor** attn_mask, ggml_tensor* history, ggml_tensor** projected, uint32_t force_f32_mask) const
 {
     auto x = ditctx.x;
     auto [t, dt] = get_t_and_dt(step);
@@ -767,7 +772,8 @@ ggml_tensor* CausalConditionalCFM::build_cgraph_one_step(ggml_context* ctx, cons
             attn_mask,
             gf,
             history,
-            projected),
+            projected,
+            force_f32_mask),
         2);
 
     cfg_dphi_dt->nb[3] = dphi_dt->nb[3] = dphi_dt->nb[2];

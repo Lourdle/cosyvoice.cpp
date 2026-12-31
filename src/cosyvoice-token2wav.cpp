@@ -109,6 +109,7 @@ bool cosyvoice_model_3::reserve_token2wav_sched(uint32_t frames)
         return true;
 
     const auto& flow = cv3_shared->flow;
+    const auto force_f32_mask = shared->force_f32_mask.load(std::memory_order_relaxed);
     const auto ratio = static_cast<uint32_t>(std::max(1, flow.token_mel_ratio));
     const auto lookahead = static_cast<uint32_t>(std::max(0, flow.pre_lookahead_layer.pre_lookahead_len));
     const auto base_tokens = static_cast<int64_t>((frames + ratio - 1) / ratio) + lookahead + 1;
@@ -181,8 +182,10 @@ bool cosyvoice_model_3::reserve_token2wav_sched(uint32_t frames)
         auto feat = flow.decoder.build_cgraph_one_step(
             ctx, ditctx, 1, shared->op_caps, variant.step_cut, t_leaf, position_ids, gf,
             nullptr, variant.mask ? &attn_mask : nullptr,
-            variant.streaming ? ditctx.history : nullptr, nullptr);
+            variant.streaming ? ditctx.history : nullptr, nullptr, force_f32_mask);
         ggml_build_forward_expand(gf, feat);
+        if (force_f32_mask & COSYVOICE_FORCE_F32_FLOW)
+            cosyvoice_force_graph_f32(gf);
         set_graph_backends(gf, sched, backend, cpu_backend, shared->op_caps);
 
         if (!ggml_backend_sched_reserve(sched, gf))
@@ -482,6 +485,7 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     use_count_guard _guard(this);
 
     const auto& params = shared->params;
+    const auto force_f32_mask = shared->force_f32_mask.load(std::memory_order_relaxed);
     auto& sched = worker->sched;
     auto& flow = cv3_shared->flow;
     auto& hift = cv3_shared->hift;
@@ -708,8 +712,10 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
         kv_cache->bind_slot(config[0].phys_slot);
     const stage_mark dit_build_mark;
     auto feat = flow.decoder.build_cgraph_one_step(ctx0.get(), ditctx, 1, op_caps, config[0].cut_len, t_leaf, position_ids, gf, config[0].cache_kv ? kv_cache : nullptr, config[0].mask ? &attn_mask : nullptr,
-        use_history(0) ? ditctx.history : nullptr, config[0].cache_kv ? &projected : nullptr);
+        use_history(0) ? ditctx.history : nullptr, config[0].cache_kv ? &projected : nullptr, force_f32_mask);
     ggml_build_forward_expand(gf, feat);
+    if (force_f32_mask & COSYVOICE_FORCE_F32_FLOW)
+        cosyvoice_force_graph_f32(gf);
     set_graph_backends(gf, sched.get(), backend.get(), cpu_backend.get(), op_caps);
     ggml_backend_sched_synchronize(sched.get());
     if (!ggml_backend_sched_alloc_graph(sched.get(), gf))
@@ -876,8 +882,10 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
             gf = new_cgraph(ctx0.get());
             projected = nullptr;
             feat = flow.decoder.build_cgraph_one_step(ctx0.get(), ditctx, step + 1, op_caps, config[step].cut_len, t_leaf, position_ids, gf, config[step].cache_kv ? kv_cache : nullptr, config[step].mask ? &attn_mask : nullptr,
-                use_history(step) ? ditctx.history : nullptr, config[step].cache_kv ? &projected : nullptr);
+                use_history(step) ? ditctx.history : nullptr, config[step].cache_kv ? &projected : nullptr, force_f32_mask);
             ggml_build_forward_expand(gf, feat);
+            if (force_f32_mask & COSYVOICE_FORCE_F32_FLOW)
+                cosyvoice_force_graph_f32(gf);
             set_graph_backends(gf, sched.get(), backend.get(), cpu_backend.get(), op_caps);
             if (!ggml_backend_sched_alloc_graph(sched.get(), gf))
             {
@@ -1010,6 +1018,8 @@ bool cosyvoice_model_3::token2wav_ext(const int* token_ids, uint32_t n_tokens, f
     }
     auto [generated_speech, noise] = hift.build_cgraph(ctx0.get(), speech_feat, finalize, nullptr);
     ggml_build_forward_expand(gf, generated_speech);
+    if (force_f32_mask & COSYVOICE_FORCE_F32_HIFT)
+        cosyvoice_force_graph_f32(gf);
     set_graph_backends(gf, sched.get(), backend.get(), cpu_backend.get(), op_caps);
 
     if (!ggml_backend_sched_alloc_graph(sched.get(), gf))

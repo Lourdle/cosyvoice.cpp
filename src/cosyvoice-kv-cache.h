@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <ggml.h>
 #include <ggml-alloc.h>
@@ -31,8 +31,6 @@ public:
     void update_cache(ggml_context* ctx0, ggml_cgraph* gf, ggml_tensor*& k, ggml_tensor*& v, ggml_tensor* position_ids, int layer_idx);
 
     void set_input_v_idxs(ggml_backend_t backend, const int32_t* positions, uint32_t n_tokens, uint32_t n_tokens_per_batch);
-
-    ggml_tensor* attention_forward(ggml_context* ctx0, ggml_tensor* query_states, ggml_tensor* key_states, ggml_tensor* value_states, ggml_tensor* attention_mask) const;
 
     void shift_kv_node_pos(uint32_t shift_pos);
     bool can_reuse() const;
