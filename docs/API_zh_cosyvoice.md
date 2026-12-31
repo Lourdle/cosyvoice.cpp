@@ -663,6 +663,29 @@ COSYVOICE_API void cosyvoice_init_backend_from_path(const char* dir_path);
 - `COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION`（bit 5）：`llm_weight_fusion`。
 - `COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION`（bit 6）：`dit_weight_fusion`。
 
+## COSYVOICE_FORCE_F32_LLM / _FLOW / _HIFT / _ATTENTION / _FLASH_ATTENTION / _ALL / _DEFAULT
+
+### 语法
+
+```c
+#define COSYVOICE_FORCE_F32_LLM             (1u << 0)
+#define COSYVOICE_FORCE_F32_FLOW            (1u << 1)
+#define COSYVOICE_FORCE_F32_HIFT            (1u << 2)
+#define COSYVOICE_FORCE_F32_ATTENTION       (1u << 3)
+#define COSYVOICE_FORCE_F32_FLASH_ATTENTION (1u << 4)
+#define COSYVOICE_FORCE_F32_ALL             (COSYVOICE_FORCE_F32_LLM | COSYVOICE_FORCE_F32_FLOW | COSYVOICE_FORCE_F32_HIFT | COSYVOICE_FORCE_F32_ATTENTION | COSYVOICE_FORCE_F32_FLASH_ATTENTION)
+#define COSYVOICE_FORCE_F32_DEFAULT         (COSYVOICE_FORCE_F32_ATTENTION | COSYVOICE_FORCE_F32_FLASH_ATTENTION)
+```
+
+### 说明
+
+`cosyvoice_get_force_f32_mask()` 和 `cosyvoice_set_force_f32_mask()` 使用的位掩码。每个置位表示要求对应范围使用 F32 累加。这些标志不改变权重、激活或 KV 缓存的存储类型。
+
+- `LLM`、`FLOW`、`HIFT` 覆盖对应模块整张计算图（所有节点都会标记为 F32 累加精度；不使用累加精度的算子不受影响），并覆盖该图中注意力节点的设置。
+- `ATTENTION` 覆盖 LLM 和 Flow 中的非 Flash 注意力。
+- `FLASH_ATTENTION` 覆盖 LLM 和 Flow 中的 Flash Attention。
+- `DEFAULT` 启用 `ATTENTION | FLASH_ATTENTION`；`ALL` 启用全部标志。
+
 ## COSYVOICE_SCHED_RESERVE_AUTO
 
 ### 语法
@@ -1522,6 +1545,51 @@ COSYVOICE_API bool cosyvoice_is_backend_uma(cosyvoice_context_t ctx);
 UMA 判定在模型加载阶段完成：运行时通过对比后端 tensor 写入带宽与主机 `memcpy` 带宽来推断。Apple Silicon（`__aarch64__`）默认视为 UMA。该结果仅作信息展示，不会改变任何缓冲策略或其他库行为。调用方可通过此接口展示后端特性或据此调整缓冲策略。
 
 > **注意**：UMA 检测基于带宽探测的启发式方法，结果可能因硬件、驱动版本和探测时系统负载不同而有偏差，请将其视为粗略参考而非确定性的硬件能力判断。
+
+## cosyvoice_get_force_f32_mask
+
+### 语法
+
+```c
+COSYVOICE_API uint32_t cosyvoice_get_force_f32_mask(cosyvoice_context_t ctx);
+```
+
+### 说明
+
+获取模型级强制 F32 累加范围掩码。
+
+### 参数
+
+- `ctx`：模型上下文。
+
+### 返回值
+
+`COSYVOICE_FORCE_F32_*` 标志的组合。
+
+## cosyvoice_set_force_f32_mask
+
+### 语法
+
+```c
+COSYVOICE_API bool cosyvoice_set_force_f32_mask(cosyvoice_context_t ctx, uint32_t mask);
+```
+
+### 说明
+
+设置模型级强制 F32 累加范围掩码。
+
+### 参数
+
+- `ctx`：模型上下文。
+- `mask`：`COSYVOICE_FORCE_F32_*` 标志的组合。传 `0` 关闭所有强制 F32 累加。
+
+### 返回值
+
+`mask` 中所有位均有效且设置成功时返回 `true`，否则返回 `false`。
+
+### 备注
+
+该设置由所有 worker 和复制出的上下文共享。每次建图读取一次快照，因此修改只影响调用之后新建的图。已经建好的图和正在执行的任务保持不变；LLM 缓存图在相关掩码位变化时会重建。
 
 ## cosyvoice_get_generation_config
 

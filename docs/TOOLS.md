@@ -191,6 +191,7 @@ cosyvoice-imatrix -m model.gguf -F calibration.txt --llm-only -o imatrix-llm.ggu
 | `-b, --backend <arg>` | GGML backend name. Default: `auto` (best available) |
 | `-t, --threads <arg>` | CPU threads for the backend. Default: `4` |
 | `-s, --seed <arg>` | Sampler and noise generator seed. Default: `42` |
+| `-f, --force-f32 <arg>` | F32 accumulation mask for newly built graphs. Accepts `none`, `default`, `all`, a comma list of `llm`, `flow`, `hift`, `attention`, `flash-attention`, or a decimal/`0x` mask; names are case-insensitive and unknown names or bits are rejected. Default: `default` (`attention,flash-attention`) |
 | `-T, --text <arg>` | Zero-shot calibration text (repeatable) |
 | `-F, --text-file <arg>` | Calibration text file, one zero-shot sample per non-empty line (repeatable) |
 | `-C, --corpus-file <arg>` | Mixed-mode calibration corpus (repeatable). TSV lines: `zs<TAB>text`, `xl<TAB>text` or `instr<TAB>instruction<TAB>text`; UTF-8, `#` comments allowed |
@@ -276,7 +277,8 @@ The WebUI provides a modern single-page application with the following capabilit
 #### Model Management
 - **Load a model** at runtime: enter a `.gguf` file path, select backend and threads, then click "Load Model".
 - **Unload a model**: releases the model from memory without restarting the server; if a generation is running it is stopped first and in-flight requests are awaited.
-- **Parameter configuration**: LLM/DiT KV cache types, buffer policy, max LLM length, flash attention and weight fusion toggles, DiT KV cache slots — configurable before loading.
+- **Parameter configuration**: LLM/DiT KV cache types, buffer policy, max LLM length, flash attention and weight fusion toggles, load-time force F32 accumulation mask, DiT KV cache slots — configurable before loading.
+- **Runtime F32 accumulation controls**: after loading, toggle LLM / Flow / HiFT / Attention / Flash Attention checkboxes and click **Apply Force F32** to update the model-wide mask immediately for newly built graphs (existing and in-flight graphs are unchanged). The load-time mask defaults to the server's `--force-f32` value.
 - **Strict seed mode**: toggle strict seed following (identical audio for the same sampler seed) in the Advanced Model Config panel before loading; reflects the effective `--strict-seed` server value and takes effect on the next model load.
 - **Dynamic backend selection**: queries available GGML backends at startup (Auto / CPU / CUDA / Vulkan / Metal).
 
@@ -369,6 +371,7 @@ If provided at startup, the WebUI pre-populates the frontend configuration field
 | `--diffusion-steps <value>` | Number of flow-matching diffusion steps per chunk. `0`/negative uses the model's `decoder.diffusion_steps` metadata (default `10`); clamped to `50`. |
 | `--llm-flash-attn <0\|1>` | Enable/disable LLM flash attention. Default: `1` (enabled). |
 | `--flow-flash-attn <0\|1>` | Enable/disable Flow/DiT flash attention. Default: `1` (enabled). |
+| `--force-f32 <value>` | Default F32 accumulation mask. Accepts `none`/`0`, `default` (`attention,flash-attention`; default), `all`, a comma-separated list of `llm`, `flow`, `hift`, `attention`, `flash-attention`, or a decimal/`0x` integer mask; names are case-insensitive and unknown names or bits are rejected. `llm`/`flow`/`hift` cover the entire module graph and take precedence over the attention bits for that module; `attention` covers non-flash attention QK scores only; `flash-attention` covers flash attention. Controls ggml accumulator precision for newly built graphs only (no change to weight, activation, or KV cache storage types). Startup models use this mask; WebUI `/model/load` can override it and `POST /model/force-f32` can update it at runtime. |
 | `--llm-weight-fusion <0\|1>` | Enable/disable LLM attention and gate/up weight fusion. Default: `1` (enabled). |
 | `--dit-weight-fusion <0\|1>` | Enable/disable DiT attention weight fusion. Default: `1` (enabled). |
 | `--stream` | Enable streaming TTS for all requests by default (WebUI and API). |
@@ -470,12 +473,15 @@ Returns server status as JSON:
   "flow_use_flash_attn": true,
   "llm_weight_fusion": true,
   "dit_weight_fusion": true,
+  "force_f32_mask": "attention,flash-attention",
+  "force_f32_mask_value": 24,
   "model_arch": "cosyvoice3-2512",
   "diffusion_steps": 10,
   "frontend_available": false,
   "speakers": ["alloy", "nova"]
 }
 ```
+When a model is loaded, `force_f32_mask` is the canonical scope list and `force_f32_mask_value` is the raw bitmask (`1` = LLM, `2` = Flow, `4` = HiFT, `8` = non-flash attention, `16` = flash attention).
 
 #### `GET /speaker`
 
@@ -560,6 +566,8 @@ Returns default model parameters as JSON (field set varies based on loaded model
   "strict_seed_mode": true,
   "default_llm_weight_fusion": true,
   "default_dit_weight_fusion": true,
+  "default_force_f32_mask": 24,
+  "default_force_f32_mask_string": "attention,flash-attention",
   "temperature": 1.0,
   "top_k": 50,
   "top_p": 0.9,
@@ -576,7 +584,7 @@ Returns default model parameters as JSON (field set varies based on loaded model
 }
 ```
 
-DiT KV cache defaults are populated from the effective configuration after model load. `chunk_tokens` reflects the currently configured value (0 = model default).
+DiT KV cache defaults are populated from the effective configuration after model load. `chunk_tokens` reflects the currently configured value (0 = model default). `default_force_f32_mask` / `default_force_f32_mask_string` report the server's `--force-f32` default inherited by new loads.
 
 #### `POST /model/load`
 
@@ -594,6 +602,7 @@ Loads a model into the server at runtime. JSON body:
   "flow_use_flash_attn": true,
   "llm_weight_fusion": true,
   "dit_weight_fusion": true,
+  "force_f32_mask": "attention,flash-attention",
   "strict_seed_mode": true,
   "dit_kv_cache_type": "k=q8_0,v=q4_0,fallback=q8_0",
   "dit_kv_fixed_slots": 0,
@@ -609,6 +618,7 @@ Loads a model into the server at runtime. JSON body:
 Additional fields:
 - `llm_use_flash_attn`, `flow_use_flash_attn`: `true`/`false` toggles for flash attention.
 - `llm_weight_fusion`, `dit_weight_fusion`: `true`/`false` toggles for attention weight fusion. Default to the server's `--llm-weight-fusion` / `--dit-weight-fusion` values; the load-time values are reported by `GET /status` (`llm_weight_fusion`, `dit_weight_fusion`), while `GET /model/defaults` reports the server defaults as `default_llm_weight_fusion` / `default_dit_weight_fusion`. Fixed at load time — unload and reload the model to change them.
+- `force_f32_mask`: optional F32 accumulation mask for the loaded model. Accepts either a string using the same syntax as `--force-f32` or an integer bitmask (`1` LLM, `2` Flow, `4` HiFT, `8` non-flash attention, `16` flash attention). Defaults to the server's `--force-f32` value. The response includes `force_f32_mask` and `force_f32_mask_value`; the mask can also be changed later without reloading via `POST /model/force-f32`.
 - Scheduler reservation is not a request field: WebUI model loads inherit the process-wide `--sched-reserve` (or `COSYVOICE_SCHED_RESERVE`) value set at server startup. WebUI mode defaults to no reservation, so pass the option (or a valid `COSYVOICE_SCHED_RESERVE`) to enable it. A load fails and reports an error if the reservation cannot fit. The loaded-model info and `GET /status` report `sched_reserve_frames` and `sched_reserve_mib`, and the server console logs the resolved reservation on load.
 - `strict_seed_mode`: `true`/`false` toggle for strict seed following (identical audio for the same sampler seed). Defaults to the server's `--strict-seed` value; the effective value is reported by `GET /model/defaults` (`strict_seed_mode`) and `GET /status` (`strict_seed`). Fixed at load time — unload and reload the model to change it.
 - `dit_kv_cache_type`: DiT KV cache type (same format as `k_cache_type`).
@@ -619,6 +629,16 @@ Additional fields:
 - `dit_kv_cache_length`: Maximum DiT KV cache sequence length (0 = auto, `max_llm_len * 10`).
 - `diffusion_steps`: Number of flow-matching diffusion steps. `0`/negative keeps the model's `decoder.diffusion_steps` metadata (default `10`); positive values are clamped to `50`. The response includes the effective `diffusion_steps`.
 - `chunk_tokens`: Tokens per streaming chunk (0 = model default).
+
+#### `POST /model/force-f32`
+
+Updates the runtime F32 accumulation mask for the loaded model. JSON body:
+```json
+{"force_f32_mask": "attention,flash-attention"}
+```
+`force_f32_mask` accepts either a string using the same syntax as `--force-f32` or an integer bitmask (`1` = LLM, `2` = Flow, `4` = HiFT, `8` = non-flash attention, `16` = flash attention); unknown names or bits are rejected. Returns `{"success": true, "force_f32_mask": "...", "force_f32_mask_value": N}` on `200`. Returns `409` when no model is loaded and `400` for invalid JSON, a missing field, or an invalid value; on error the current mask is unchanged.
+
+The setting is shared by all worker slots and duplicated contexts, and applies only to graphs built after the call — existing and in-flight graphs are unchanged; cached LLM graphs are rebuilt when a relevant bit changes. It only controls ggml accumulator precision and does not change weight, activation, or KV cache storage types. Per-request overrides in `/v1/audio/speech` are intentionally not provided to avoid mutable model-level state racing across concurrent requests.
 
 #### `POST /model/unload`
 
@@ -896,6 +916,7 @@ Type text at the `> ` prompt to synthesize, or use slash commands:
 - `/clear`: Clear cached audio.
 - `/seed [value]`: Show or set next seed.
 - `/seed-policy <auto|fixed|random>`: Show or set seed policy.
+- `/force-f32 [value]`: Show the current F32 accumulation mask, or apply a new mask (same syntax as `--force-f32`; invalid values are rejected without changing the current mask).
 - `/stream`: Toggle streaming playback (audio plays progressively during generation).
 - `/chunk-tokens [value]`: Show or set tokens per streaming chunk.
 - `/help`: Show command list.
@@ -949,6 +970,7 @@ Core options:
 - `--chunk-tokens <value>`: Tokens per streaming chunk (interactive only). Smaller chunks → lower first-chunk latency but higher overhead and RTF; larger chunks → lower RTF but higher first-chunk latency. Default: model-defined.
 - `--llm-flash-attn <0|1>`: Enable/disable LLM flash attention. Default: `1` (enabled).
 - `--flow-flash-attn <0|1>`: Enable/disable Flow/DiT flash attention. Default: `1` (enabled).
+- `--force-f32 <value>`: F32 accumulation mask applied to newly built graphs. Accepts `none`/`0`, `default` (`attention,flash-attention`; default), `all`, a comma-separated list of `llm`, `flow`, `hift`, `attention`, `flash-attention`, or a decimal/`0x` integer mask; names are case-insensitive and unknown names or bits are rejected. `llm`/`flow`/`hift` cover the entire module graph and take precedence over the attention bits for that module; `attention` covers non-flash attention QK scores only; `flash-attention` covers flash attention. Only ggml accumulator precision is affected (weight, activation, and KV cache storage types are unchanged). Applied after model load; in interactive mode `/force-f32` can update it at runtime. Ignored by `--frontend-only` and `--list-backends` (warning will be printed).
 - `--llm-weight-fusion <0|1>`: Enable/disable fusion of compatible LLM attention q/k/v and gate/up weights. Default: `1` (enabled). Only applied when loading a model; ignored by `--frontend-only` and `--list-backends`. Fusion is skipped for in-place CPU loads; see `COSYVOICE_NO_MMAP_ZEROCOPY`. `COSYVOICE_LLM_WEIGHT_FUSION=0` still force-disables it.
 - `--dit-weight-fusion <0|1>`: Enable/disable fusion of compatible DiT attention q/k/v weights. Default: `1` (enabled). Only applied when loading a model; ignored by `--frontend-only` and `--list-backends`. Fusion is skipped for in-place CPU loads; see `COSYVOICE_NO_MMAP_ZEROCOPY`. `COSYVOICE_DIT_WEIGHT_FUSION=0` still force-disables it.
 
@@ -1006,7 +1028,7 @@ Required vs optional:
 - Required for normal TTS: `--model`, `--text`, `--output`, and one prompt source (`--prompt-speech` OR frontend inputs).
 - Required for `--frontend-only`: `--speech-tokenizer`, `--campplus`, audio input, `--prompt-speech-output`.
 - Optional parameters use defaults from CLI or model metadata:
-  - CLI defaults: `--speed=1.0`, `--max-llm-len=4096`, `--threads=0` (hardware concurrency), `--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`, `--mode=auto`, `--memory-pool=4MiB` (or `COSYVOICE_MEMORY_POOL_BYTES`), `--sched-reserve=off` (or `COSYVOICE_SCHED_RESERVE`), `--llm-weight-fusion=1`, `--dit-weight-fusion=1`.
+  - CLI defaults: `--speed=1.0`, `--max-llm-len=4096`, `--threads=0` (hardware concurrency), `--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`, `--mode=auto`, `--memory-pool=4MiB` (or `COSYVOICE_MEMORY_POOL_BYTES`), `--sched-reserve=off` (or `COSYVOICE_SCHED_RESERVE`), `--force-f32=default` (`attention,flash-attention`), `--llm-weight-fusion=1`, `--dit-weight-fusion=1`.
   - Sampling defaults (`temperature`, `top_k`, `top_p`, `win_size`, `tau_r`, token/text ratios) come from model config unless overridden by CLI.
 
 ## CLI Quick Reference
@@ -1046,6 +1068,7 @@ Required vs optional:
 | `--diffusion-steps` | `0` (model `decoder.diffusion_steps` metadata, default `10`; max `50`) | CLI |
 | `--llm-flash-attn` | `1` (enabled) | CLI |
 | `--flow-flash-attn` | `1` (enabled) | CLI |
+| `--force-f32` | `default` (`attention,flash-attention`) | CLI |
 | `--llm-weight-fusion` | `1` (enabled) | CLI |
 | `--dit-weight-fusion` | `1` (enabled) | CLI |
 | `temperature`, `top_k`, `top_p`, `win_size`, `tau_r`, `min/max_token_text_ratio` | model metadata | model |
@@ -1086,4 +1109,5 @@ cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf --interactiv
 - In `--frontend-only` mode, `--memory-pool` is accepted but ignored (warning will be printed).
 - In `--frontend-only` mode, `--sched-reserve` is accepted but ignored (warning will be printed).
 - In `--frontend-only` mode, `--llm-weight-fusion` and `--dit-weight-fusion` are accepted but ignored (warning will be printed).
+- In `--frontend-only` mode, `--force-f32` is accepted but ignored (warning will be printed).
 - In `--frontend-only` mode, sampling override options are accepted but ignored (warning will be printed).

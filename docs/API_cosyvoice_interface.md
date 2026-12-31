@@ -20,6 +20,8 @@ struct cosyvoice_model_context
     virtual const char* get_architecture() = 0;
     virtual const char* get_instruction_prefix() = 0;
     virtual bool is_backend_uma() = 0;
+    virtual uint32_t get_force_f32_mask() = 0;
+    virtual bool set_force_f32_mask(uint32_t mask) = 0;
     virtual bool set_worker_no(uint32_t worker_no) = 0;
     virtual uint32_t get_worker_no() = 0;
     virtual uint32_t get_n_workers() = 0;
@@ -331,6 +333,50 @@ Queries whether the backend appears to use unified memory architecture (UMA).
 The result is determined at model load time. The runtime compares backend tensor-write bandwidth against host `memcpy` bandwidth; if the backend achieves at least 70% of host memcpy throughput, UMA is assumed. On Apple Silicon (`__aarch64__`), UMA is always reported. The result is purely informational and does not change any buffer policy or other library behavior.
 
 > **Note**: UMA detection is a heuristic based on bandwidth probing. Results may be inaccurate depending on hardware, driver version, and system load at probe time. Treat the result as a rough hint rather than a definitive hardware capability.
+
+## cosyvoice_model_context::get_force_f32_mask
+
+### Syntax
+
+```cpp
+virtual uint32_t get_force_f32_mask() = 0;
+```
+
+### Description
+
+Gets the model-wide F32 accumulation mask.
+
+### Returns
+
+The current `COSYVOICE_FORCE_F32_*` bitmask. The default is `COSYVOICE_FORCE_F32_DEFAULT`.
+
+### Remarks
+
+The mask is shared by all worker slots and contexts created with `cosyvoice_duplicate_context()` for the same loaded model.
+
+## cosyvoice_model_context::set_force_f32_mask
+
+### Syntax
+
+```cpp
+virtual bool set_force_f32_mask(uint32_t mask) = 0;
+```
+
+### Description
+
+Sets the model-wide F32 accumulation mask used when building new graphs. Existing and in-flight graphs are not changed.
+
+### Parameters
+
+- `mask`: Combination of `COSYVOICE_FORCE_F32_*` bits. `0` disables all forced F32 accumulation.
+
+### Returns
+
+`true` on success; `false` if `mask` contains bits outside `COSYVOICE_FORCE_F32_ALL` (the current mask is left unchanged).
+
+### Remarks
+
+The mask is shared by all worker slots and contexts created with `cosyvoice_duplicate_context()` for the same loaded model. LLM cached graphs are rebuilt when the effective mask changes.
 
 ## cosyvoice_model_context::llm_get_sampler
 

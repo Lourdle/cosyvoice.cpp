@@ -37,6 +37,7 @@ This project provides:
 | **Flash Attention** | LLM and Flow flash attention support (`--llm-flash-attn`, `--flow-flash-attn`) for reduced memory and faster inference when the backend supports it |
 | **Memory Pool** | Preallocate a process-wide arena for internal C++ containers (`--memory-pool`, `COSYVOICE_MEMORY_POOL_BYTES`) to reduce allocator overhead under load |
 | **Weight Fusion** | Fuse compatible LLM attention/MLP and DiT attention weights at load time (`--llm-weight-fusion`, `--dit-weight-fusion`) for fewer, larger matrix multiplications |
+| **F32 Accumulation Control** | Control which newly built graphs force F32 ggml accumulation (`--force-f32`, `/force-f32`, `POST /model/force-f32`, `cosyvoice_set_force_f32_mask`); defaults to Attention and Flash Attention without changing weight, activation, or KV-cache storage types |
 | **Scheduler Reservation** | Pre-reserve Flow scheduler and intermediate buffers at model load (`--sched-reserve`, `COSYVOICE_SCHED_RESERVE`) so long streaming requests do not reallocate mid-generation; the model fails early if the reservation cannot fit |
 | **Chunk Tokens Control** | Tune streaming latency vs. overhead tradeoff via `--chunk-tokens` — smaller chunks reduce first-chunk latency, larger chunks reduce RTF |
 | **KV Cache Quantization** | Reduce LLM memory usage via `--llm-kv-cache-type` (f32 / f16 / bf16 / f8_e4m3 / q8_0 / ...). Supports asymmetric quantization with separate K/V types (e.g. `k=q8_0,v=q4_0`). |

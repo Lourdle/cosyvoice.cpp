@@ -16,10 +16,12 @@ struct cosyvoice_model_context
     virtual void get_default_generation_config(cosyvoice_generation_config_t* config) = 0;
     virtual void get_generation_config(cosyvoice_generation_config_t* config) = 0;
     virtual bool set_generation_config(const cosyvoice_generation_config_t* config) = 0;
-virtual void get_model_params(cosyvoice_model_params_t* params) = 0;
+    virtual void get_model_params(cosyvoice_model_params_t* params) = 0;
     virtual const char* get_architecture() = 0;
     virtual const char* get_instruction_prefix() = 0;
     virtual bool is_backend_uma() = 0;
+    virtual uint32_t get_force_f32_mask() = 0;
+    virtual bool set_force_f32_mask(uint32_t mask) = 0;
     virtual bool set_worker_no(uint32_t worker_no) = 0;
     virtual uint32_t get_worker_no() = 0;
     virtual uint32_t get_n_workers() = 0;
@@ -331,6 +333,50 @@ virtual bool is_backend_uma() = 0;
 UMA 判定在模型加载阶段完成。运行时通过对比后端 tensor 写入带宽与主机 `memcpy` 带宽来推断：若后端带宽达到主机 `memcpy` 的 70% 以上即视为 UMA。Apple Silicon（`__aarch64__`）始终报告为 UMA。该结果仅作信息展示，不会改变任何缓冲策略或其他库行为。
 
 > **注意**：UMA 检测基于带宽探测的启发式方法，结果可能因硬件、驱动版本和探测时系统负载不同而有偏差，请将其视为粗略参考而非确定性的硬件能力判断。
+
+## cosyvoice_model_context::get_force_f32_mask
+
+### 语法
+
+```cpp
+virtual uint32_t get_force_f32_mask() = 0;
+```
+
+### 说明
+
+获取模型级 F32 累加掩码。
+
+### 返回值
+
+当前 `COSYVOICE_FORCE_F32_*` 位掩码。默认为 `COSYVOICE_FORCE_F32_DEFAULT`。
+
+### 备注
+
+掩码由同一已加载模型的所有 worker 槽以及通过 `cosyvoice_duplicate_context()` 创建的上下文共享。
+
+## cosyvoice_model_context::set_force_f32_mask
+
+### 语法
+
+```cpp
+virtual bool set_force_f32_mask(uint32_t mask) = 0;
+```
+
+### 说明
+
+设置构建新计算图时使用的模型级 F32 累加掩码。已存在和正在执行的计算图不受影响。
+
+### 参数
+
+- `mask`：`COSYVOICE_FORCE_F32_*` 位组合。`0` 表示关闭所有强制 F32 累加。
+
+### 返回值
+
+成功返回 `true`；若 `mask` 包含 `COSYVOICE_FORCE_F32_ALL` 之外的位则返回 `false`（当前掩码保持不变）。
+
+### 备注
+
+掩码由同一已加载模型的所有 worker 槽以及通过 `cosyvoice_duplicate_context()` 创建的上下文共享。有效掩码变化后，LLM 缓存图会重新构建。
 
 ## cosyvoice_model_context::llm_get_sampler
 

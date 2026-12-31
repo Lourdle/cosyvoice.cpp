@@ -186,6 +186,7 @@ cosyvoice-imatrix -m model.gguf -F calibration.txt --llm-only -o imatrix-llm.ggu
 | `-b, --backend <arg>` | GGML 后端名称。默认：`auto`（自动选择最佳后端） |
 | `-t, --threads <arg>` | 后端使用的 CPU 线程数。默认：`4` |
 | `-s, --seed <arg>` | 采样器与噪声生成器种子。默认：`42` |
+| `-f, --force-f32 <arg>` | 新建计算图的 F32 累加掩码。接受 `none`、`default`、`all`、逗号分隔的 `llm`、`flow`、`hift`、`attention`、`flash-attention` 列表，或十进制/`0x` 整数掩码；名称不区分大小写，未知名称或未知位会被拒绝。默认：`default`（`attention,flash-attention`） |
 | `-T, --text <arg>` | zero-shot 校准文本（可重复） |
 | `-F, --text-file <arg>` | 校准文本文件，每个非空行一个 zero-shot 样本（可重复） |
 | `-C, --corpus-file <arg>` | 混合模式校准语料（可重复）。TSV 行格式：`zs<TAB>文本`、`xl<TAB>文本` 或 `instr<TAB>指令<TAB>文本`；UTF-8，允许 `#` 注释 |
@@ -270,7 +271,8 @@ WebUI 是一个现代化的单页应用，提供以下功能：
 #### 模型管理
 - **运行时加载模型**：输入 `.gguf` 文件路径，选择后端和线程数，点击「Load Model」加载。
 - **卸载模型**：释放模型内存，无需重启服务端；若有正在进行的合成会先停止并等待在途请求结束。
-- **参数配置**：LLM/DiT KV cache 类型、buffer 策略、最大 LLM 长度、Flash Attention 与权重融合开关、DiT KV cache 槽位数——可在加载前配置。
+- **参数配置**：LLM/DiT KV cache 类型、buffer 策略、最大 LLM 长度、Flash Attention 与权重融合开关、加载期强制 F32 累加掩码、DiT KV cache 槽位数——可在加载前配置。
+- **运行时 F32 累加控制**：加载模型后，可勾选 LLM / Flow / HiFT / Attention / Flash Attention 并点击 **Apply Force F32**，立即对之后新建的计算图更新模型级掩码（已有和正在执行的图不受影响）。加载期掩码默认继承服务端 `--force-f32` 的值。
 - **严格 seed 模式**：在 Advanced Model Config 面板中切换严格 seed 遵循（相同 sampler seed 生成完全一致的音频）；初始值反映服务端 `--strict-seed`，在下一次加载模型时生效。
 - **动态后端选择**：启动时自动探测可用的 GGML 后端（Auto / CPU / CUDA / Vulkan / Metal）。
 
@@ -363,6 +365,7 @@ WebUI 是一个现代化的单页应用，提供以下功能：
 | `--diffusion-steps <value>` | 每个 chunk 的流匹配扩散步数。`0`/负数使用模型的 `decoder.diffusion_steps` 元数据（默认 `10`）；上限裁剪到 `50`。 |
 | `--llm-flash-attn <0\|1>` | 启用/禁用 LLM Flash Attention。默认 `1`（启用）。 |
 | `--flow-flash-attn <0\|1>` | 启用/禁用 Flow/DiT Flash Attention。默认 `1`（启用）。 |
+| `--force-f32 <value>` | 默认强制 F32 累加掩码。接受 `none`/`0`、`default`（`attention,flash-attention`，默认）、`all`、逗号分隔的 `llm`、`flow`、`hift`、`attention`、`flash-attention` 列表，或十进制/`0x` 整数掩码；名称不区分大小写，未知名称或未知位会被拒绝。`llm`/`flow`/`hift` 覆盖对应模块整张计算图，并优先于该模块的注意力位；`attention` 仅覆盖非 Flash 注意力的 QK 分数；`flash-attention` 覆盖 Flash Attention。仅控制之后新建计算图的 ggml 累加精度（不改变权重、激活或 KV cache 存储类型）。启动加载的模型使用该掩码；WebUI 的 `/model/load` 可按请求覆盖，`POST /model/force-f32` 可在运行时更新。 |
 | `--llm-weight-fusion <0\|1>` | 启用/禁用 LLM 注意力与 gate/up 权重融合。默认 `1`（启用）。 |
 | `--dit-weight-fusion <0\|1>` | 启用/禁用 DiT 注意力权重融合。默认 `1`（启用）。 |
 | `--stream` | 默认对所有请求启用流式 TTS（WebUI 和 API 模式均生效）。 |
@@ -464,12 +467,15 @@ WebUI 暴露以下 REST 接口，由前端 JavaScript 调用：
   "flow_use_flash_attn": true,
   "llm_weight_fusion": true,
   "dit_weight_fusion": true,
+  "force_f32_mask": "attention,flash-attention",
+  "force_f32_mask_value": 24,
   "model_arch": "cosyvoice3-2512",
   "diffusion_steps": 10,
   "frontend_available": false,
   "speakers": ["alloy", "nova"]
 }
 ```
+加载模型后，`force_f32_mask` 为规范化范围列表，`force_f32_mask_value` 为原始位掩码（`1` = LLM，`2` = Flow，`4` = HiFT，`8` = 非 Flash 注意力，`16` = Flash Attention）。
 
 #### `GET /speaker`
 
@@ -554,6 +560,8 @@ JSON 请求体：
   "strict_seed_mode": true,
   "default_llm_weight_fusion": true,
   "default_dit_weight_fusion": true,
+  "default_force_f32_mask": 24,
+  "default_force_f32_mask_string": "attention,flash-attention",
   "temperature": 1.0,
   "top_k": 50,
   "top_p": 0.9,
@@ -570,7 +578,7 @@ JSON 请求体：
 }
 ```
 
-DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反映当前配置值（0 = 模型默认）。
+DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反映当前配置值（0 = 模型默认）。`default_force_f32_mask` / `default_force_f32_mask_string` 返回新加载模型继承的服务端 `--force-f32` 默认值。
 
 #### `POST /model/load`
 
@@ -588,6 +596,7 @@ DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反�
   "flow_use_flash_attn": true,
   "llm_weight_fusion": true,
   "dit_weight_fusion": true,
+  "force_f32_mask": "attention,flash-attention",
   "strict_seed_mode": true,
   "dit_kv_cache_type": "k=q8_0,v=q4_0,fallback=q8_0",
   "dit_kv_fixed_slots": 0,
@@ -603,6 +612,7 @@ DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反�
 其他字段：
 - `llm_use_flash_attn`、`flow_use_flash_attn`：`true`/`false`，Flash Attention 开关。
 - `llm_weight_fusion`、`dit_weight_fusion`：`true`/`false`，注意力权重融合开关。缺省为服务端 `--llm-weight-fusion` / `--dit-weight-fusion` 的值；加载时的生效值通过 `GET /status`（`llm_weight_fusion`、`dit_weight_fusion`）返回，`GET /model/defaults` 则以 `default_llm_weight_fusion` / `default_dit_weight_fusion` 返回服务端默认值。该标志在加载时固定——修改需卸载并重新加载模型。
+- `force_f32_mask`：可选的加载期 F32 累加掩码。可传与 `--force-f32` 相同语法的字符串，或整数位掩码（`1` LLM、`2` Flow、`4` HiFT、`8` 非 Flash 注意力、`16` Flash Attention）。缺省为服务端 `--force-f32` 的值。响应包含 `force_f32_mask` 与 `force_f32_mask_value`；之后也可通过 `POST /model/force-f32` 在不重新加载的情况下修改。
 - 调度器预留不是请求字段：WebUI 加载模型时继承服务端启动时设置的进程级 `--sched-reserve`（或 `COSYVOICE_SCHED_RESERVE`）。WebUI 模式默认不预留，需传入该选项（或有效的 `COSYVOICE_SCHED_RESERVE`）才会启用。预留无法满足时加载失败并返回错误。已加载模型信息与 `GET /status` 会返回 `sched_reserve_frames` 与 `sched_reserve_mib`，server 控制台也会在加载时记录解析结果。
 - `strict_seed_mode`：`true`/`false`，严格 seed 遵循开关（相同 sampler seed 生成完全一致的音频）。缺省为服务端 `--strict-seed` 的值；生效值通过 `GET /model/defaults`（`strict_seed_mode`）与 `GET /status`（`strict_seed`）返回。该标志在加载时固定——修改需卸载并重新加载模型。
 - `dit_kv_cache_type`：DiT KV cache 类型（格式同 `k_cache_type`）。
@@ -613,6 +623,16 @@ DiT KV cache 默认值从加载后的生效配置中获取。`chunk_tokens` 反�
 - `dit_kv_cache_length`：DiT KV cache 最大序列长度（0 = 自动，为 `max_llm_len * 10`）。
 - `diffusion_steps`：流匹配扩散步数。`0`/负数沿用模型的 `decoder.diffusion_steps` 元数据（默认 `10`）；正数裁剪到上限 `50`。响应中包含实际生效的 `diffusion_steps`。
 - `chunk_tokens`：每个流式块的 token 数（0 = 模型默认）。
+
+#### `POST /model/force-f32`
+
+在运行时更新当前已加载模型的 F32 累加掩码。JSON 请求体：
+```json
+{"force_f32_mask": "attention,flash-attention"}
+```
+`force_f32_mask` 可传与 `--force-f32` 相同语法的字符串，或整数位掩码（`1` = LLM，`2` = Flow，`4` = HiFT，`8` = 非 Flash 注意力，`16` = Flash Attention）；未知名称或未知位会被拒绝。成功返回 `200` 和 `{"success": true, "force_f32_mask": "...", "force_f32_mask_value": N}`。未加载模型返回 `409`；非法 JSON、缺少字段或值无效返回 `400`，此时当前掩码保持不变。
+
+该设置由所有 worker 槽位和复制的上下文共享，仅对调用之后新建的计算图生效——已有和正在执行的图不受影响；相关掩码位变化时 LLM 缓存图会重建。它只控制 ggml 累加精度，不改变权重、激活或 KV cache 存储类型。`/v1/audio/speech` 有意不提供按请求覆盖字段，以避免并发请求竞争修改模型级共享状态。
 
 #### `POST /model/unload`
 
@@ -885,6 +905,7 @@ cosyvoice-cli \
 - `/clear`：清空缓存。
 - `/seed [value]`：显示或设置下一次 seed。
 - `/seed-policy <auto|fixed|random>`：显示或设置 seed 策略。
+- `/force-f32 [value]`：显示当前 F32 累加掩码，或应用新掩码（语法同 `--force-f32`；非法值会被拒绝且不修改当前掩码）。
 - `/stream`：切换流式播放（生成过程中渐进播放音频）。
 - `/chunk-tokens [value]`：显示或设置每个流式块的 token 数。
 - `/help`：显示命令列表。
@@ -938,6 +959,7 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 - `--chunk-tokens <value>`：每个流式块的 token 数（仅交互模式）。chunk 越小，首包延迟越低，但上下文调度开销越大，RTF 越高；chunk 越大，RTF 越低，但首包延迟越高。默认：模型定义。
 - `--llm-flash-attn <0|1>`：启用/禁用 LLM Flash Attention。默认 `1`（启用）。
 - `--flow-flash-attn <0|1>`：启用/禁用 Flow/DiT Flash Attention。默认 `1`（启用）。
+- `--force-f32 <value>`：应用于之后新建计算图的 F32 累加掩码。接受 `none`/`0`、`default`（`attention,flash-attention`，默认）、`all`、逗号分隔的 `llm`、`flow`、`hift`、`attention`、`flash-attention` 列表，或十进制/`0x` 整数掩码；名称不区分大小写，未知名称或未知位会被拒绝。`llm`/`flow`/`hift` 覆盖对应模块整张计算图，并优先于该模块的注意力位；`attention` 仅覆盖非 Flash 注意力的 QK 分数；`flash-attention` 覆盖 Flash Attention。仅影响 ggml 累加精度（权重、激活与 KV cache 存储类型不变）。模型加载后生效；交互模式下可通过 `/force-f32` 在运行时更新。`--frontend-only` 与 `--list-backends` 下忽略（会打印警告）。
 - `--llm-weight-fusion <0|1>`：启用/禁用兼容的 LLM attention q/k/v 与 gate/up 权重融合。默认 `1`（启用）。仅在加载模型时生效；`--frontend-only` 与 `--list-backends` 下忽略。CPU 原地加载时跳过融合；参见 `COSYVOICE_NO_MMAP_ZEROCOPY`。`COSYVOICE_LLM_WEIGHT_FUSION=0` 仍会强制禁用。
 - `--dit-weight-fusion <0|1>`：启用/禁用兼容的 DiT attention q/k/v 权重融合。默认 `1`（启用）。仅在加载模型时生效；`--frontend-only` 与 `--list-backends` 下忽略。CPU 原地加载时跳过融合；参见 `COSYVOICE_NO_MMAP_ZEROCOPY`。`COSYVOICE_DIT_WEIGHT_FUSION=0` 仍会强制禁用。
 
@@ -995,7 +1017,7 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 - 常规 TTS 必填：`--model`、`--text`、`--output`，以及一个提示源（`--prompt-speech` 或前端输入）。
 - `--frontend-only` 必填：`--speech-tokenizer`、`--campplus`、音频输入、`--prompt-speech-output`。
 - 可选参数默认值来自 CLI 或模型元数据：
-  - CLI 默认：`--speed=1.0`、`--max-llm-len=4096`、`--threads=0`（硬件并发数）、`--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`、`--mode=auto`、`--memory-pool=4MiB`（或 `COSYVOICE_MEMORY_POOL_BYTES`）、`--sched-reserve=off`（或 `COSYVOICE_SCHED_RESERVE`）、`--llm-weight-fusion=1`、`--dit-weight-fusion=1`。
+  - CLI 默认：`--speed=1.0`、`--max-llm-len=4096`、`--threads=0`（硬件并发数）、`--llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0`、`--mode=auto`、`--memory-pool=4MiB`（或 `COSYVOICE_MEMORY_POOL_BYTES`）、`--sched-reserve=off`（或 `COSYVOICE_SCHED_RESERVE`）、`--force-f32=default`（`attention,flash-attention`）、`--llm-weight-fusion=1`、`--dit-weight-fusion=1`。
   - 采样默认（`temperature/top_k/top_p/win_size/tau_r/token-text ratio`）来自模型配置，未传参数时不变。
 
 ## CLI 快速索引
@@ -1035,6 +1057,7 @@ Generated audio 4 (4.20s, rtf=0.85, total=3570.0ms), seed=42.
 | `--diffusion-steps` | `0`（取模型 `decoder.diffusion_steps` 元数据，默认 `10`；上限 `50`） | CLI |
 | `--llm-flash-attn` | `1`（启用） | CLI |
 | `--flow-flash-attn` | `1`（启用） | CLI |
+| `--force-f32` | `default`（`attention,flash-attention`） | CLI |
 | `--llm-weight-fusion` | `1`（启用） | CLI |
 | `--dit-weight-fusion` | `1`（启用） | CLI |
 | `temperature/top_k/top_p/win_size/tau_r/min/max_token_text_ratio` | 模型元数据 | 模型 |
@@ -1075,4 +1098,5 @@ cosyvoice-cli --model model.gguf --prompt-speech prompt_speech.gguf --interactiv
 - 在 `--frontend-only` 模式下，`--memory-pool` 会被接受但忽略（会打印警告）。
 - 在 `--frontend-only` 模式下，`--sched-reserve` 会被接受但忽略（会打印警告）。
 - 在 `--frontend-only` 模式下，`--llm-weight-fusion` 与 `--dit-weight-fusion` 会被接受但忽略（会打印警告）。
+- 在 `--frontend-only` 模式下，`--force-f32` 会被接受但忽略（会打印警告）。
 - 在 `--frontend-only` 模式下，采样覆盖参数会被接受但忽略（会打印警告）。

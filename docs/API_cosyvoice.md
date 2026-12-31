@@ -670,6 +670,34 @@ remain zero.
 - `COSYVOICE_MODEL_PARAMS_FLAG_LLM_WEIGHT_FUSION` (bit 5): `llm_weight_fusion`.
 - `COSYVOICE_MODEL_PARAMS_FLAG_DIT_WEIGHT_FUSION` (bit 6): `dit_weight_fusion`.
 
+## COSYVOICE_FORCE_F32_LLM / _FLOW / _HIFT / _ATTENTION / _FLASH_ATTENTION / _ALL / _DEFAULT
+
+### Syntax
+
+```c
+#define COSYVOICE_FORCE_F32_LLM             (1u << 0)
+#define COSYVOICE_FORCE_F32_FLOW            (1u << 1)
+#define COSYVOICE_FORCE_F32_HIFT            (1u << 2)
+#define COSYVOICE_FORCE_F32_ATTENTION       (1u << 3)
+#define COSYVOICE_FORCE_F32_FLASH_ATTENTION (1u << 4)
+#define COSYVOICE_FORCE_F32_ALL             (COSYVOICE_FORCE_F32_LLM | COSYVOICE_FORCE_F32_FLOW | COSYVOICE_FORCE_F32_HIFT | COSYVOICE_FORCE_F32_ATTENTION | COSYVOICE_FORCE_F32_FLASH_ATTENTION)
+#define COSYVOICE_FORCE_F32_DEFAULT         (COSYVOICE_FORCE_F32_ATTENTION | COSYVOICE_FORCE_F32_FLASH_ATTENTION)
+```
+
+### Description
+
+Bit flags for `cosyvoice_get_force_f32_mask()` and
+`cosyvoice_set_force_f32_mask()`. Each set bit requests F32 accumulation for
+the selected scope. The flags do not change weight, activation, or KV-cache
+storage types.
+
+- `LLM`, `FLOW`, and `HIFT` cover the entire module graph (every node is annotated with F32
+  accumulator precision; operators that do not use accumulator precision are unaffected).
+  They also override the attention flags for attention nodes in that graph.
+- `ATTENTION` covers non-flash attention in the LLM and Flow graphs.
+- `FLASH_ATTENTION` covers Flash Attention in the LLM and Flow graphs.
+- `DEFAULT` enables `ATTENTION | FLASH_ATTENTION`; `ALL` enables every flag.
+
 ## COSYVOICE_SCHED_RESERVE_AUTO
 
 ### Syntax
@@ -1540,6 +1568,51 @@ Queries whether the backend appears to use unified memory architecture (UMA).
 The result is determined at model load time by probing the backend memory bandwidth. On Apple Silicon (`__aarch64__`), UMA is assumed by default. On other platforms, the runtime compares backend tensor-set bandwidth against host `memcpy` bandwidth. The result is purely informational: it does not change any buffer policy or other library behavior. This query is useful for callers that want to display backend characteristics or make policy decisions based on the memory architecture.
 
 > **Note**: UMA detection is a heuristic based on bandwidth probing. Results may be inaccurate depending on hardware, driver version, and system load at probe time. Treat the result as a rough hint rather than a definitive hardware capability.
+
+## cosyvoice_get_force_f32_mask
+
+### Syntax
+
+```c
+COSYVOICE_API uint32_t cosyvoice_get_force_f32_mask(cosyvoice_context_t ctx);
+```
+
+### Description
+
+Gets the model-wide mask of scopes that force F32 accumulation.
+
+### Parameters
+
+- `ctx`: Context handle.
+
+### Returns
+
+A combination of `COSYVOICE_FORCE_F32_*` flags.
+
+## cosyvoice_set_force_f32_mask
+
+### Syntax
+
+```c
+COSYVOICE_API bool cosyvoice_set_force_f32_mask(cosyvoice_context_t ctx, uint32_t mask);
+```
+
+### Description
+
+Sets the model-wide mask of scopes that force F32 accumulation.
+
+### Parameters
+
+- `ctx`: Context handle.
+- `mask`: Combination of `COSYVOICE_FORCE_F32_*` flags. Zero disables all forced F32 accumulation.
+
+### Returns
+
+`true` when every bit in `mask` is valid and the mask is accepted; otherwise `false`.
+
+### Remarks
+
+The setting is shared by all workers and duplicated contexts. Each graph build reads one snapshot, so a change affects graphs built after the call. Existing graphs and in-flight work are unchanged; cached LLM graphs are rebuilt when a relevant mask bit changes.
 
 ## cosyvoice_get_generation_config
 
