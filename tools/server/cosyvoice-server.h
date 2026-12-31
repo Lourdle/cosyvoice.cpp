@@ -121,6 +121,7 @@ struct server_runtime
     bool strict_seed_mode = true;
     bool llm_weight_fusion = true;
     bool dit_weight_fusion = true;
+    uint32_t force_f32_mask = COSYVOICE_FORCE_F32_DEFAULT;
     uint32_t sched_reserve_frames = 0;
     uint32_t concurrency = 1;
     cosyvoice_inference_buffer_policy_t inference_buffer_policy = COSYVOICE_INFERENCE_BUFFER_POLICY_DEDICATED;

@@ -157,6 +157,12 @@
                     </div>
                 </div>
                 <div class="config-section" style="margin-top:14px">
+                    <div class="config-section-title">Compute Precision</div>
+                    <div class="params">
+                        <div style="min-width:220px"><label title="F32 accumulation mask for the loaded model. Uses the same syntax as --force-f32: none, default, all, llm,flow,hift,attention,flash-attention, or a decimal/0x mask.">Force F32 Mask (load-time)</label><input type="text" id="model-force-f32" placeholder="inherit server default"></div>
+                    </div>
+                </div>
+                <div class="config-section" style="margin-top:14px">
                     <div class="config-section-title">Generation</div>
                     <div class="flag-grid">
                         <label class="flag-item"><input type="checkbox" id="model-strict-seed" checked><span title="Strictly guarantee identical audio for the same sampler seed. Disable for a slightly faster prefill pass. Takes effect after (re)loading the model.">Strict Seed</span></label>
@@ -170,6 +176,18 @@
 
         <div id="model-loaded-area" style="display:none">
             <div class="model-info" id="model-loaded-info"></div>
+            <div class="config-section" style="margin-top:12px">
+                <div class="config-section-title">Runtime Force F32 Accumulation</div>
+                <p style="font-size:12px;color:var(--text-dim);margin-bottom:8px">Controls ggml accumulator precision for newly built graphs. Existing and in-flight graphs are unchanged.</p>
+                <div class="flag-grid">
+                    <label class="flag-item"><input type="checkbox" id="model-force-f32-llm"><span>LLM</span></label>
+                    <label class="flag-item"><input type="checkbox" id="model-force-f32-flow"><span>Flow</span></label>
+                    <label class="flag-item"><input type="checkbox" id="model-force-f32-hift"><span>HiFT</span></label>
+                    <label class="flag-item"><input type="checkbox" id="model-force-f32-attention"><span>Attention</span></label>
+                    <label class="flag-item"><input type="checkbox" id="model-force-f32-flash-attention"><span>Flash Attention</span></label>
+                </div>
+                <div style="margin-top:10px"><button class="btn btn-sm" id="btn-apply-force-f32" style="width:100%">Apply Force F32</button></div>
+            </div>
             <div style="margin-top:12px"><button class="btn btn-danger" id="btn-unload-model" style="width:100%">Unload Model</button></div>
         </div>
 

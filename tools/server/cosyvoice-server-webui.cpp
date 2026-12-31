@@ -68,6 +68,35 @@ static std::string get_cookie_value(const Request& req, const std::string& name)
 // Dynamic speaker registration (helpers called from route handlers)
 // ---------------------------------------------------------------------------
 
+static bool parse_force_f32_json_value(const nlohmann::json& value, uint32_t* result)
+{
+    if (value.is_string())
+        return parse_force_f32_mask_arg(value.get<std::string>(), result);
+
+    uint32_t mask = 0;
+    if (value.is_number_unsigned())
+    {
+        const uint64_t v = value.get<uint64_t>();
+        if (v > UINT32_MAX)
+            return false;
+        mask = static_cast<uint32_t>(v);
+    }
+    else if (value.is_number_integer())
+    {
+        const int64_t v = value.get<int64_t>();
+        if (v < 0 || v > static_cast<int64_t>(UINT32_MAX))
+            return false;
+        mask = static_cast<uint32_t>(v);
+    }
+    else
+        return false;
+
+    if ((mask & ~COSYVOICE_FORCE_F32_ALL) != 0)
+        return false;
+    *result = mask;
+    return true;
+}
+
 static bool register_speaker_from_gguf(
     server_runtime& runtime,
     const std::string& name,
@@ -441,6 +470,9 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
             json += ",\"flow_use_flash_attn\":" + std::string(actual_params.flow_use_flash_attn ? "true" : "false");
             json += ",\"llm_weight_fusion\":" + std::string(actual_params.llm_weight_fusion ? "true" : "false");
             json += ",\"dit_weight_fusion\":" + std::string(actual_params.dit_weight_fusion ? "true" : "false");
+            const uint32_t force_f32_mask = cosyvoice_get_force_f32_mask(runtime.model_slots.front().get());
+            json += ",\"force_f32_mask\":\"" + force_f32_mask_to_string(force_f32_mask) + "\"";
+            json += std::format(",\"force_f32_mask_value\":{}", force_f32_mask);
             auto arch = cosyvoice_get_architecture(runtime.model_slots.front().get());
             if (arch && *arch)
                 json += ",\"model_arch\":\"" + std::string(arch) + "\"";
@@ -1280,6 +1312,20 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
             dit_weight_fusion = body["dit_weight_fusion"].get<bool>();
         params.dit_weight_fusion = dit_weight_fusion;
 
+        // Inherit the server startup force-f32 default unless the request overrides it.
+        uint32_t force_f32_mask = runtime.force_f32_mask;
+        if (body.contains("force_f32_mask"))
+        {
+            if (!parse_force_f32_json_value(body["force_f32_mask"], &force_f32_mask))
+            {
+                res.status = 400;
+                nlohmann::json err = {{"error", "Invalid 'force_f32_mask' value. Use none, default, all, a comma list of llm,flow,hift,attention,flash-attention, or a decimal/0x mask."}};
+                res.set_content(err.dump(), "application/json");
+                log_request_done(runtime.log_level, log_ctx, request_log_status::bad_request, res.status, 0, res.body.size(), "invalid_force_f32");
+                return;
+            }
+        }
+
         // Load the model - check result FIRST, then store
         uint32_t chunk_tokens_val = 0;
         if (body.contains("chunk_tokens"))
@@ -1300,6 +1346,16 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
             return;
         }
 
+        if (!cosyvoice_set_force_f32_mask(loaded_ctx, force_f32_mask))
+        {
+            cosyvoice_free(loaded_ctx);
+            res.status = 400;
+            nlohmann::json err = {{"error", "Invalid 'force_f32_mask' value."}};
+            res.set_content(err.dump(), "application/json");
+            log_request_done(runtime.log_level, log_ctx, request_log_status::bad_request, res.status, 0, res.body.size(), "invalid_force_f32");
+            return;
+        }
+
         runtime.model_slots.emplace_back(loaded_ctx);
 
         // Log model details
@@ -1309,8 +1365,10 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
             const auto sched_info = p.sched_reserve_frames == 0
                 ? std::string()
                 : std::format(", sched reserve: {}", describe_sched_reserve(loaded_ctx, p.sched_reserve_frames));
+            const auto force_f32_info = std::format("{} (0x{:X})",
+                force_f32_mask_to_string(force_f32_mask), force_f32_mask);
             log_message(runtime.log_level, server_log_level::concise, "WEBUI",
-                "Model loaded: %s (arch=%s, backend=%s, threads=%u, kv_cache_type=%s, buffer=%s, max_llm_len=%u, steps=%d)%s",
+                "Model loaded: %s (arch=%s, backend=%s, threads=%u, kv_cache_type=%s, buffer=%s, max_llm_len=%u, steps=%d, force_f32=%s)%s",
                 model_path.c_str(),
                 cosyvoice_get_architecture(loaded_ctx) ? cosyvoice_get_architecture(loaded_ctx) : "?",
                 backend_type.c_str(),
@@ -1319,6 +1377,7 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
                 inference_buffer_policy_to_string(p.inference_buffer_policy),
                 p.n_max_seq,
                 cosyvoice_get_diffusion_steps(loaded_ctx),
+                force_f32_info.c_str(),
                 sched_info.c_str());
         }
 
@@ -1378,12 +1437,82 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
             {"success", true},
             {"model",    runtime.served_model_name},
             {"sample_rate", runtime.sample_rate},
-            {"diffusion_steps", cosyvoice_get_diffusion_steps(runtime.model_slots.front().get())}
+            {"diffusion_steps", cosyvoice_get_diffusion_steps(runtime.model_slots.front().get())},
+            {"force_f32_mask", force_f32_mask_to_string(force_f32_mask)},
+            {"force_f32_mask_value", force_f32_mask}
         };
         res.status = 200;
         res.set_content(ok.dump(), "application/json");
 
         log_request_done(runtime.log_level, log_ctx, request_log_status::ok, res.status, 0, res.body.size(), "model_loaded");
+    });
+
+    // ---- POST /model/force-f32 - update the runtime F32 accumulation mask ----
+    server.Post("/model/force-f32", [&runtime](const Request& req, Response& res)
+    {
+        request_log_context log_ctx = make_request_log_context(req, "/model/force-f32");
+        log_request_start(runtime.log_level, log_ctx);
+
+        if (runtime.model_slots.empty())
+        {
+            res.status = 409;
+            nlohmann::json err = {{"error", "No model is currently loaded."}};
+            res.set_content(err.dump(), "application/json");
+            log_request_done(runtime.log_level, log_ctx, request_log_status::bad_request, res.status, 0, res.body.size(), "no_model");
+            return;
+        }
+
+        nlohmann::json body;
+        try { body = nlohmann::json::parse(req.body); }
+        catch (...)
+        {
+            res.status = 400;
+            nlohmann::json err = {{"error", "Invalid JSON body"}};
+            res.set_content(err.dump(), "application/json");
+            log_request_done(runtime.log_level, log_ctx, request_log_status::bad_request, res.status, 0, res.body.size(), "invalid_json");
+            return;
+        }
+
+        if (!body.contains("force_f32_mask"))
+        {
+            res.status = 400;
+            nlohmann::json err = {{"error", "Missing 'force_f32_mask' field"}};
+            res.set_content(err.dump(), "application/json");
+            log_request_done(runtime.log_level, log_ctx, request_log_status::bad_request, res.status, 0, res.body.size(), "missing_force_f32");
+            return;
+        }
+
+        uint32_t force_f32_mask = 0;
+        if (!parse_force_f32_json_value(body["force_f32_mask"], &force_f32_mask))
+        {
+            res.status = 400;
+            nlohmann::json err = {{"error", "Invalid 'force_f32_mask' value. Use none, default, all, a comma list of llm,flow,hift,attention,flash-attention, or a decimal/0x mask."}};
+            res.set_content(err.dump(), "application/json");
+            log_request_done(runtime.log_level, log_ctx, request_log_status::bad_request, res.status, 0, res.body.size(), "invalid_force_f32");
+            return;
+        }
+
+        if (!cosyvoice_set_force_f32_mask(runtime.model_slots[0].get(), force_f32_mask))
+        {
+            res.status = 400;
+            nlohmann::json err = {{"error", "Invalid 'force_f32_mask' value."}};
+            res.set_content(err.dump(), "application/json");
+            log_request_done(runtime.log_level, log_ctx, request_log_status::bad_request, res.status, 0, res.body.size(), "invalid_force_f32");
+            return;
+        }
+
+        log_message(runtime.log_level, server_log_level::concise, "WEBUI",
+            "Force F32 mask updated: %s (0x%X)",
+            force_f32_mask_to_string(force_f32_mask).c_str(), force_f32_mask);
+
+        nlohmann::json ok = {
+            {"success", true},
+            {"force_f32_mask", force_f32_mask_to_string(force_f32_mask)},
+            {"force_f32_mask_value", force_f32_mask}
+        };
+        res.status = 200;
+        res.set_content(ok.dump(), "application/json");
+        log_request_done(runtime.log_level, log_ctx, request_log_status::ok, res.status, 0, res.body.size(), "force_f32_updated");
     });
 
     // ---- POST /model/unload - unload the current model ----
@@ -1453,6 +1582,8 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         d["strict_seed_mode"]      = runtime.strict_seed_mode;
         d["default_llm_weight_fusion"] = runtime.llm_weight_fusion;
         d["default_dit_weight_fusion"] = runtime.dit_weight_fusion;
+        d["default_force_f32_mask"] = runtime.force_f32_mask;
+        d["default_force_f32_mask_string"] = force_f32_mask_to_string(runtime.force_f32_mask);
 
         // Default DiT KV types (overridden below when model is loaded)
         d["default_dit_k_cache_type"]  = "q8_0";
@@ -1555,6 +1686,13 @@ int cosyvoice_server_webui_run(server_runtime& runtime)
         cosyvoice_get_model_params(runtime.model_slots.front().get(), &ap, sizeof(ap));
         print_info_log(runtime.log_level, "  llm_use_flash_attn : %s\n", ap.llm_use_flash_attn ? "yes" : "no");
         print_info_log(runtime.log_level, "  flow_use_flash_attn: %s\n", ap.flow_use_flash_attn ? "yes" : "no");
+    }
+    {
+        const uint32_t force_f32_mask = runtime.model_slots.empty()
+            ? runtime.force_f32_mask
+            : cosyvoice_get_force_f32_mask(runtime.model_slots.front().get());
+        print_info_log(runtime.log_level, "  force_f32_mask     : %s (0x%X)\n",
+            force_f32_mask_to_string(force_f32_mask).c_str(), force_f32_mask);
     }
     print_info_log(runtime.log_level, "  stream             : %s\n", runtime.stream ? "enabled" : "disabled");
     if (runtime.has_chunk_tokens)

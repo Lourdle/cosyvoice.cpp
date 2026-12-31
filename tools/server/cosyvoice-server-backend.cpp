@@ -772,6 +772,11 @@ int cosyvoice_server_backend_run(server_runtime& runtime)
         print_info_log(runtime.log_level, "  flow_use_flash_attn: %s\n", ap.flow_use_flash_attn ? "yes" : "no");
         print_info_log(runtime.log_level, "  llm_weight_fusion  : %s\n", ap.llm_weight_fusion ? "yes" : "no");
         print_info_log(runtime.log_level, "  dit_weight_fusion  : %s\n", ap.dit_weight_fusion ? "yes" : "no");
+        {
+            const uint32_t force_f32_mask = cosyvoice_get_force_f32_mask(runtime.model_slots.front().get());
+            print_info_log(runtime.log_level, "  force_f32_mask     : %s (0x%X)\n",
+                force_f32_mask_to_string(force_f32_mask).c_str(), force_f32_mask);
+        }
         if (ap.sched_reserve_frames != 0)
             print_info_log(runtime.log_level, "  sched_reserve      : %s\n",
                 std::format("{} per worker (--sched-reserve off disables)",

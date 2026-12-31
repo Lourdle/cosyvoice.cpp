@@ -36,6 +36,7 @@ const ADV_PARAM_IDS = [
     'model-diffusion-steps',
     'model-llm-flash-attn','model-flow-flash-attn',
     'model-llm-weight-fusion','model-dit-weight-fusion',
+    'model-force-f32',
     'model-strict-seed',
     'tts-stream','tts-chunk-tokens'
 ];
@@ -150,6 +151,10 @@ function initEls() {
         'model-diffusion-steps',
         'model-llm-flash-attn', 'model-flow-flash-attn',
         'model-llm-weight-fusion', 'model-dit-weight-fusion',
+        'model-force-f32',
+        'model-force-f32-llm', 'model-force-f32-flow', 'model-force-f32-hift',
+        'model-force-f32-attention', 'model-force-f32-flash-attention',
+        'btn-apply-force-f32',
         'model-strict-seed',
         'btn-reset-model-config',
         'btn-load-model', 'btn-unload-model',
@@ -357,6 +362,7 @@ function updateModelUI() {
         const flowFattn = statusData.flow_use_flash_attn !== undefined ? (statusData.flow_use_flash_attn ? 'yes' : 'no') : '?';
         const llmFusion = statusData.llm_weight_fusion !== undefined ? (statusData.llm_weight_fusion ? 'yes' : 'no') : '?';
         const ditFusion = statusData.dit_weight_fusion !== undefined ? (statusData.dit_weight_fusion ? 'yes' : 'no') : '?';
+        const forceF32 = statusData.force_f32_mask || '?';
         const strictSeed = statusData.strict_seed !== undefined ? (statusData.strict_seed ? 'yes' : 'no') : '?';
         const steps = statusData.diffusion_steps != null ? statusData.diffusion_steps : '?';
         const schedFrames = statusData.sched_reserve_frames || 0;
@@ -372,10 +378,36 @@ function updateModelUI() {
             + 'Flow Flash Attn: ' + flowFattn + '<br>'
             + 'LLM Weight Fusion: ' + llmFusion + '<br>'
             + 'DiT Weight Fusion: ' + ditFusion + '<br>'
+            + 'Force F32: ' + escapeHtml(forceF32) + '<br>'
             + 'Strict Seed: ' + strictSeed + '<br>'
             + 'Sample Rate: ' + (statusData.sample_rate || '?') + ' Hz'
             + '<br>Diffusion Steps: ' + steps;
     }
+    syncForceF32Controls();
+}
+
+function forceF32MaskToString(mask) {
+    if (!mask) return 'none';
+    const names = [];
+    if (mask & 1) names.push('llm');
+    if (mask & 2) names.push('flow');
+    if (mask & 4) names.push('hift');
+    if (mask & 8) names.push('attention');
+    if (mask & 16) names.push('flash-attention');
+    return names.length ? names.join(',') : 'none';
+}
+
+function syncForceF32Controls() {
+    const mask = statusData.force_f32_mask_value;
+    if (typeof mask !== 'number') return;
+    const set = (id, bit) => {
+        if (els[id]) els[id].checked = !!(mask & bit);
+    };
+    set('model-force-f32-llm', 1);
+    set('model-force-f32-flow', 2);
+    set('model-force-f32-hift', 4);
+    set('model-force-f32-attention', 8);
+    set('model-force-f32-flash-attention', 16);
 }
 
 function updateFrontendUI() {
@@ -521,6 +553,8 @@ function initModelLoad() {
             if (els['model-flow-flash-attn']) body.flow_use_flash_attn = els['model-flow-flash-attn'].checked;
             if (els['model-llm-weight-fusion']) body.llm_weight_fusion = els['model-llm-weight-fusion'].checked;
             if (els['model-dit-weight-fusion']) body.dit_weight_fusion = els['model-dit-weight-fusion'].checked;
+            if (els['model-force-f32'] && els['model-force-f32'].value.trim())
+                body.force_f32_mask = els['model-force-f32'].value.trim();
             if (els['model-strict-seed']) body.strict_seed_mode = els['model-strict-seed'].checked;
 
             const dkt = els['model-dit-kv-k'].value;
@@ -551,6 +585,38 @@ function initModelLoad() {
         }
         btn.disabled = false;
         btn.innerHTML = ICONS.cpu + ' Load Model';
+    });
+}
+
+// Apply runtime Force F32 mask
+function initModelForceF32() {
+    const btn = els['btn-apply-force-f32'];
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+        hideError(els['model-error']);
+        hideSuccess(els['model-success']);
+        let mask = 0;
+        if (els['model-force-f32-llm'] && els['model-force-f32-llm'].checked) mask |= 1;
+        if (els['model-force-f32-flow'] && els['model-force-f32-flow'].checked) mask |= 2;
+        if (els['model-force-f32-hift'] && els['model-force-f32-hift'].checked) mask |= 4;
+        if (els['model-force-f32-attention'] && els['model-force-f32-attention'].checked) mask |= 8;
+        if (els['model-force-f32-flash-attention'] && els['model-force-f32-flash-attention'].checked) mask |= 16;
+
+        btn.disabled = true;
+        try {
+            const res = await apiFetch('/model/force-f32', {
+                method: 'POST',
+                ...jsonBody({ force_f32_mask: mask }),
+            });
+            const data = await res.json().catch(() => ({}));
+            const label = data.force_f32_mask || forceF32MaskToString(mask);
+            showSuccess(els['model-success'], 'Force F32 mask applied: ' + label);
+            showToast('Force F32 mask: ' + label, 'success');
+            await fetchStatus();
+        } catch(e) {
+            showError(els['model-error'], 'Failed to apply force F32 mask: ' + e.message);
+        }
+        btn.disabled = false;
     });
 }
 
@@ -1893,6 +1959,12 @@ async function fetchDefaults() {
             els['model-llm-weight-fusion'].checked = !!d.default_llm_weight_fusion;
         if (d.default_dit_weight_fusion !== undefined && els['model-dit-weight-fusion'])
             els['model-dit-weight-fusion'].checked = !!d.default_dit_weight_fusion;
+        if (els['model-force-f32']) {
+            if (d.default_force_f32_mask_string !== undefined)
+                els['model-force-f32'].value = d.default_force_f32_mask_string;
+            else if (d.default_force_f32_mask !== undefined)
+                els['model-force-f32'].value = forceF32MaskToString(d.default_force_f32_mask);
+        }
 
         if (d.temperature !== undefined) els['tts-temp'].value = r(d.temperature, 6);
         if (d.top_k !== undefined) els['tts-topk'].value = d.top_k;
@@ -1975,6 +2047,7 @@ async function init() {
 
     // Init all modules
     initModelLoad();
+    initModelForceF32();
     initModelUnload();
     initFrontendLoad();
     initFrontendUnload();

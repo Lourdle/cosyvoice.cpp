@@ -111,6 +111,7 @@ struct server_options
     bool llm_weight_fusion = true;
     bool has_dit_weight_fusion = false;
     bool dit_weight_fusion = true;
+    uint32_t force_f32_mask = COSYVOICE_FORCE_F32_DEFAULT;
 };
 
 static void print_usage(const char* argv0)
@@ -187,6 +188,11 @@ static void print_usage(const char* argv0)
     printf("  --quiet, -q                               Suppress non-error logs.\n");
     printf("  --llm-flash-attn <0|1>                    Enable/disable LLM flash attention. Default: 1.\n");
     printf("  --flow-flash-attn <0|1>                   Enable/disable Flow/DiT flash attention. Default: 1.\n");
+    printf("  --force-f32 <value>                       Default F32 accumulation mask for newly loaded models and graphs.\n");
+    printf("                                              Accepts none, default, all, a comma list of\n");
+    printf("                                              llm,flow,hift,attention,flash-attention, or a\n");
+    printf("                                              decimal/0x mask. Default: default (attention,flash-attention).\n");
+    printf("                                              WebUI loads may override it per request or at runtime.\n");
     printf("  --llm-weight-fusion <0|1>                 Enable/disable LLM attention and gate/up weight fusion. Default: 1.\n");
     printf("  --dit-weight-fusion <0|1>                 Enable/disable DiT attention weight fusion. Default: 1.\n");
 
@@ -342,6 +348,11 @@ static bool init_model_context(const server_options& options, ggml_backend_t bac
         fprintf(stderr, "Error: failed to load model file \"%s\".\n", options.model.c_str());
         return false;
     }
+    if (!cosyvoice_set_force_f32_mask(runtime->model_slots.back().get(), runtime->force_f32_mask))
+    {
+        fprintf(stderr, "Error: invalid force-f32 mask.\n");
+        return false;
+    }
 
     // Save effective DiT KV cache params
     cosyvoice_model_params_t effective;
@@ -476,6 +487,7 @@ static bool build_runtime(const server_options& options, server_runtime* runtime
     runtime->strict_seed_mode = options.strict_seed;
     runtime->llm_weight_fusion = options.llm_weight_fusion;
     runtime->dit_weight_fusion = options.dit_weight_fusion;
+    runtime->force_f32_mask = options.force_f32_mask;
     runtime->sched_reserve_frames = resolve_sched_reserve(options, COSYVOICE_SCHED_RESERVE_AUTO);
     runtime->concurrency = options.concurrency;
     runtime->inference_buffer_policy = options.inference_buffer_policy;
@@ -568,6 +580,7 @@ static bool webui_build_runtime(const server_options& options, server_runtime* r
     runtime->strict_seed_mode = options.strict_seed;
     runtime->llm_weight_fusion = options.llm_weight_fusion;
     runtime->dit_weight_fusion = options.dit_weight_fusion;
+    runtime->force_f32_mask = options.force_f32_mask;
     runtime->sched_reserve_frames = resolve_sched_reserve(options, 0);
     runtime->concurrency = 1;
     runtime->inference_buffer_policy = options.inference_buffer_policy;
@@ -1138,6 +1151,15 @@ int tool_entry(int argc, char** argv)
                 }
                 options.has_flow_flash_attn = true;
             }
+            else if (str_casecmp(arg, "--force-f32") == 0)
+            {
+                const auto value = get_arg_value();
+                if (!parse_force_f32_mask_arg(value, &options.force_f32_mask))
+                {
+                    fprintf(stderr, "Error: invalid --force-f32 value \"%s\". Use none, default, all, a comma list of llm,flow,hift,attention,flash-attention, or a decimal/0x mask.\n", value);
+                    return 1;
+                }
+            }
             else if (str_casecmp(arg, "--llm-weight-fusion") == 0)
             {
                 const auto value = get_arg_value();
@@ -1252,6 +1274,7 @@ int tool_entry(int argc, char** argv)
             runtime.concurrency = 1;
             runtime.llm_weight_fusion = options.llm_weight_fusion;
             runtime.dit_weight_fusion = options.dit_weight_fusion;
+            runtime.force_f32_mask = options.force_f32_mask;
             runtime.sched_reserve_frames = resolve_sched_reserve(options, 0);
             runtime.log_level = get_log_level(options);
 
