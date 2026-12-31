@@ -131,6 +131,8 @@ struct cli_options
     bool llm_weight_fusion = true;
     bool has_dit_weight_fusion = false;
     bool dit_weight_fusion = true;
+    bool has_force_f32_mask = false;
+    uint32_t force_f32_mask = COSYVOICE_FORCE_F32_DEFAULT;
 };
 
 enum class cli_log_level
@@ -337,6 +339,7 @@ static void print_interactive_commands()
     printf("  /clear                       Clear cached audio.\n");
     printf("  /seed [value]                Show or set next seed.\n");
     printf("  /seed-policy <fixed|random>  Show or set seed policy.\n");
+    printf("  /force-f32 [value]           Show or set the F32 accumulation mask.\n");
     printf("  /help                        Show command list.\n");
 #ifndef COSYVOICE_CLI_NO_PLAYBACK
     printf("  /stream                      Toggle streaming playback.\n");
@@ -416,6 +419,12 @@ static void print_usage(const char* argv0)
 #endif
     printf("  --llm-flash-attn <0|1>                      Enable/disable LLM flash attention. Default: 1.\n");
     printf("  --flow-flash-attn <0|1>                     Enable/disable Flow/DiT flash attention. Default: 1.\n");
+    printf("  --force-f32 <value>                         Force F32 accumulation scopes for newly built graphs.\n");
+    printf("                                              Accepts none, default, all, a comma list of\n");
+    printf("                                              llm,flow,hift,attention,flash-attention, or a\n");
+    printf("                                              decimal/0x mask. Default: default (attention,flash-attention).\n");
+    printf("                                              Model load only; ignored by --frontend-only and --list-backends.\n");
+    printf("                                              Interactive: /force-f32 [value].\n");
     printf("  --llm-weight-fusion <0|1>                   Enable/disable LLM attention and gate/up weight fusion. Default: 1.\n");
     printf("                                              Model load only; ignored by --frontend-only and --list-backends.\n");
     printf("  --dit-weight-fusion <0|1>                   Enable/disable DiT attention weight fusion. Default: 1.\n");
@@ -481,6 +490,7 @@ static void print_usage(const char* argv0)
     printf("  CLI defaults: speed=1.0, max-llm-len=" COSYVOICE_DEFAULT_LLM_MAX_SEQ_LEN_STR ", threads=0 (hardware concurrency),\n");
     printf("                llm-kv-cache-type=k=q8_0,v=q4_0,fallback=q8_0, mode=auto,\n");
     printf("                memory-pool=4MiB (or COSYVOICE_MEMORY_POOL_BYTES), llm-weight-fusion=1, dit-weight-fusion=1,\n");
+    printf("                force-f32=default (attention,flash-attention),\n");
     printf("                sched-reserve=off (or COSYVOICE_SCHED_RESERVE).\n");
     printf("  Sampling defaults (temperature/top-k/top-p/win-size/tau-r/token-text ratios) come from model metadata unless overridden.\n");
 }
@@ -944,6 +954,14 @@ static void print_tts_runtime_info(
                 describe_sched_reserve(ctx, context_params.sched_reserve_frames)).c_str());
     print_kv_line_string("llm_use_flash_attn", enabled_to_string(context_params.llm_use_flash_attn));
     print_kv_line_string("flow_use_flash_attn", enabled_to_string(context_params.flow_use_flash_attn));
+    {
+        const uint32_t force_f32_mask = cosyvoice_get_force_f32_mask(ctx);
+        print_kv_line_string("force_f32_mask",
+            std::format("{} (0x{:X}, {})",
+                force_f32_mask_to_string(force_f32_mask),
+                force_f32_mask,
+                options.has_force_f32_mask ? "cli override" : "default").c_str());
+    }
     if (log_level == cli_log_level::verbose)
     {
         print_kv_line_u32("n_batch", context_params.n_batch);
@@ -1130,6 +1148,25 @@ static void run_interactive_loop(
                     seed_state->fixed = (policy == cli_options::seed_policy_mode::fixed);
                 }
                 printf("Seed policy: %s\n", seed_state->fixed ? "fixed" : "random");
+            }
+            else if (cmd == "/force-f32")
+            {
+                if (tokens.size() > 1)
+                {
+                    uint32_t mask = 0;
+                    if (!parse_force_f32_mask_arg(tokens[1], &mask))
+                    {
+                        print_error_log("Error: invalid force-f32 value.\n");
+                        continue;
+                    }
+                    if (!cosyvoice_set_force_f32_mask(ctx, mask))
+                    {
+                        print_error_log("Error: failed to apply force-f32 mask.\n");
+                        continue;
+                    }
+                }
+                const uint32_t mask = cosyvoice_get_force_f32_mask(ctx);
+                printf("force_f32_mask: %s (0x%X)\n", force_f32_mask_to_string(mask).c_str(), mask);
             }
             else if (cmd == "/list")
             {
@@ -1446,6 +1483,8 @@ static bool validate_options(cli_options& options)
             print_warning_log("Warning: --llm-weight-fusion is ignored in frontend-only mode.\n");
         if (options.has_dit_weight_fusion)
             print_warning_log("Warning: --dit-weight-fusion is ignored in frontend-only mode.\n");
+        if (options.has_force_f32_mask)
+            print_warning_log("Warning: --force-f32 is ignored in frontend-only mode.\n");
         if (has_generation_overrides(options))
             print_warning_log("Warning: sampling overrides are ignored in frontend-only mode.\n");
 #ifdef COSYVOICE_NO_AUDIO
@@ -1998,6 +2037,16 @@ int tool_entry(int argc, char** argv)
             }
             options.has_flow_flash_attn = true;
         }
+        else if (str_casecmp(arg, "--force-f32") == 0)
+        {
+            const auto value = get_arg_value();
+            if (!parse_force_f32_mask_arg(value, &options.force_f32_mask))
+            {
+                print_error_log("Error: invalid --force-f32 value \"%s\". Use none, default, all, a comma list of llm,flow,hift,attention,flash-attention, or a decimal/0x mask.\n", value);
+                return 1;
+            }
+            options.has_force_f32_mask = true;
+        }
         else if (str_casecmp(arg, "--llm-weight-fusion") == 0)
         {
             const auto value = get_arg_value();
@@ -2199,6 +2248,9 @@ int tool_entry(int argc, char** argv)
             print_forced_warning_log(
                 "Warning: COSYVOICE_DIT_WEIGHT_FUSION=0 force-disables DiT weight fusion; --dit-weight-fusion=1 has no effect.\n");
     }
+
+    if (options.has_force_f32_mask && options.list_backends)
+        print_forced_warning_log("Warning: --force-f32 is ignored with --list-backends.\n");
 
     if (!options.quiet)
         print_build_info("cosyvoice-cli");
@@ -2478,6 +2530,12 @@ int tool_entry(int argc, char** argv)
     if (!ctx)
     {
         print_error_log("Error: failed to load model file \"%s\".\n", options.model.c_str());
+        return 1;
+    }
+
+    if (options.has_force_f32_mask && !cosyvoice_set_force_f32_mask(ctx.get(), options.force_f32_mask))
+    {
+        print_error_log("Error: failed to apply --force-f32 mask.\n");
         return 1;
     }
 
