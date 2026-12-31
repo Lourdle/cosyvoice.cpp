@@ -4,14 +4,15 @@ Model-backed tests that exercise the runtime directly, without the HTTP server.
 They load a CosyVoice 3 GGUF model (and, for TTS, a `prompt_speech.gguf`) from
 disk and print pass/fail results to stdout. They are manual tools: they need a
 real model, a working backend, and enough VRAM/RAM, so they are opt-in at
-configure time and are not run by a plain `ctest`. `test-gguf-parser` is the
-exception: it builds its own tiny GGUF buffers and needs no model or backend.
+configure time and are not run by a plain `ctest`. `test-gguf-parser` and
+`test-force-f32-mask` are the exceptions: they build their own inputs and need
+no model or backend.
 
 ## Build
 
 ```sh
 cmake -S . -B build -DCOSYVOICE_BUILD_TESTS=ON
-cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete test-memory-zerocopy test-gguf-parser test-sched-reserve
+cmake --build build --config Release --target test-llm-graph-reuse test-llm-weight-fusion test-dit-weight-fusion test-tts-stream test-kv-offload test-llm-prefill-stop test-mmap-zerocopy test-mmap-delete test-memory-zerocopy test-gguf-parser test-force-f32-mask test-force-f32-runtime test-sched-reserve
 ```
 
 The executables land in `build/bin/<config>/` next to the shared library they
@@ -26,6 +27,31 @@ load (`cosyvoice`, `ggml`, and the backend DLLs).
 - A backend that supports the model. `CUDA0` for NVIDIA GPUs, `CPU`, or `MTL0`
   on Apple Silicon. Use the name printed by the backend registry at startup if
   unsure.
+
+## `test-force-f32-mask`
+
+Model-free regression for force-f32 mask argument parsing and formatting. It
+checks the accepted names (`none`, `default`, `all`, `llm`, `flow`, `hift`,
+`attention`, `flash-attention` and the `flash_attention` alias),
+case-insensitive matching, whitespace handling, decimal and `0x` masks,
+duplicate list entries, and canonical formatting. It also verifies that empty
+values, unknown names, unknown bits, malformed numbers, and out-of-range values
+are rejected without modifying the output mask.
+
+```sh
+build/bin/test-force-f32-mask
+```
+
+## `test-force-f32-runtime`
+
+Model-backed regression for the model-wide force-f32 runtime API. It loads a
+model, checks the default mask and invalid-mask rejection, verifies that a
+duplicated context shares mask updates with the original, and runs LLM decode
+and prefill passes after changing the mask to exercise graph rebuilds.
+
+```sh
+build/bin/test-force-f32-runtime /path/to/CosyVoice3-2512_Q4_K_M.gguf CPU
+```
 
 ## `test-gguf-parser`
 

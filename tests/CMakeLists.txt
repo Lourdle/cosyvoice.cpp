@@ -37,6 +37,14 @@ target_include_directories(test-memory-zerocopy PRIVATE ../include)
 add_executable(test-gguf-parser gguf-parser.cpp)
 target_link_libraries(test-gguf-parser PRIVATE common tools_common ggml)
 
+add_executable(test-force-f32-mask force-f32-mask.cpp)
+target_link_libraries(test-force-f32-mask PRIVATE cosyvoice common tools_common ggml)
+target_include_directories(test-force-f32-mask PRIVATE ../include)
+
+add_executable(test-force-f32-runtime force-f32-runtime.cpp)
+target_link_libraries(test-force-f32-runtime PRIVATE cosyvoice common tools_common ggml)
+target_include_directories(test-force-f32-runtime PRIVATE ../include)
+
 add_executable(test-memory-pool memory-pool.cpp)
 target_link_libraries(test-memory-pool PRIVATE cosyvoice common tools_common ggml)
 target_include_directories(test-memory-pool PRIVATE ../include)
