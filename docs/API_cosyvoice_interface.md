@@ -84,6 +84,7 @@ struct cosyvoice_model_context
 
     virtual uint32_t get_chunk_tokens() = 0;
     virtual void set_chunk_tokens(uint32_t n_tokens) = 0;
+    virtual uint32_t get_pre_lookahead_len() = 0;
 
     virtual ggml_status get_last_status() = 0;
 
@@ -972,6 +973,22 @@ Sets the number of tokens processed in each chunk during streaming inference.
 ### Returns
 
 No return value.
+
+## cosyvoice_model_context::get_pre_lookahead_len
+
+### Syntax
+
+```cpp
+virtual uint32_t get_pre_lookahead_len() = 0;
+```
+
+### Description
+
+Gets the number of pre-lookahead tokens added to the first streaming chunk.
+
+### Returns
+
+Pre-lookahead token count.
 
 ## cosyvoice_model_context::get_last_status
 

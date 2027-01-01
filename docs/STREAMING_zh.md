@@ -6,6 +6,8 @@
 
 流式输出通过 CLI/server 的 `--stream` 标志启用；分块粒度由 `--chunk-tokens` 控制。
 
+默认情况下，流式推理每块递增 25 个 token（CosyVoice3），首块还会额外包含模型的 `pre_lookahead_len` 个 token（CosyVoice3 为 3），因此首块覆盖 28 个 token。显式指定 `--chunk-tokens n` 时，后续每块递增 `n` 个 token，首块递增 `n + pre_lookahead_len` 个 token。
+
 当 `--chunk-tokens` 很小时，HiFT 声码器需要至少一个完整 overlap 窗口的 mel 帧才能输出音频；不足一个窗口的分块会留在流式缓存中，与下一块一起渲染，因此首个回调可能稍晚到达，但输出保持连续。
 
 非 finalize 渲染时，流式 HiFT 路径会把最后 10 个 mel 帧留在 worker 缓冲区中，等 finalize 时再统一 flush。重新渲染累积 mel 时尾部存在数值分歧，因此把这些帧留到下一次/收尾再输出，可以让 chunk 接缝落在稳定前缀而不是分歧尾部。

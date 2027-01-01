@@ -84,6 +84,7 @@ struct cosyvoice_model_context
 
     virtual uint32_t get_chunk_tokens() = 0;
     virtual void set_chunk_tokens(uint32_t n_tokens) = 0;
+    virtual uint32_t get_pre_lookahead_len() = 0;
 
     virtual ggml_status get_last_status() = 0;
 
@@ -972,6 +973,22 @@ virtual void set_chunk_tokens(uint32_t n_tokens) = 0;
 ### 返回值
 
 无返回值。
+
+## cosyvoice_model_context::get_pre_lookahead_len
+
+### 语法
+
+```cpp
+virtual uint32_t get_pre_lookahead_len() = 0;
+```
+
+### 说明
+
+获取首个流式分块额外增加的 pre-lookahead token 数。
+
+### 返回值
+
+pre-lookahead token 数。
 
 ## cosyvoice_model_context::get_last_status
 

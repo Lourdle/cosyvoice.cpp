@@ -6,6 +6,8 @@ Streaming TTS delivers audio chunks incrementally via a callback function as the
 
 Streaming is enabled via `--stream` flag on CLI/server. Chunk granularity is controlled by `--chunk-tokens`.
 
+By default, streaming advances by 25 tokens per chunk (CosyVoice3), and the first chunk additionally includes the model's `pre_lookahead_len` tokens (3 for CosyVoice3), so the first chunk covers 28 tokens. An explicit `--chunk-tokens n` advances later chunks by `n` tokens and the first chunk by `n + pre_lookahead_len` tokens.
+
 With very small `--chunk-tokens` values, the HiFT vocoder needs at least one full overlap window of mel frames before it can emit audio. Shorter chunks are kept in the streaming cache and rendered with the next chunk, so the first callback can arrive a little later while the output stays continuous.
 
 Between non-final renders the streaming HiFT path holds the last 10 mel frames in a worker buffer and flushes them on finalize. Re-rendering the accumulated mel can diverge numerically at the tail, so holding those frames back makes chunk joins land in the stable prefix instead of the divergent tail.
