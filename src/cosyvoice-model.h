@@ -278,6 +278,7 @@ struct cosyvoice_model_3 : cosyvoice_model
 
     uint32_t get_sample_rate() override;
     int get_diffusion_steps() override;
+    uint32_t get_pre_lookahead_len() override;
 
     const ggml_tensor* get_word_token_embed_weight() override;
     const ggml_tensor* get_speech_token_embed_weight() override;

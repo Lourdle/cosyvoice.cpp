@@ -388,6 +388,12 @@ int cosyvoice_model_3::get_diffusion_steps()
     return cv3_shared->flow.decoder.diffusion_steps;
 }
 
+uint32_t cosyvoice_model_3::get_pre_lookahead_len()
+{
+    const auto len = cv3_shared->flow.pre_lookahead_layer.pre_lookahead_len;
+    return len > 0 ? static_cast<uint32_t>(len) : 0;
+}
+
 void cosyvoice_model::get_default_generation_config(cosyvoice_generation_config_t* config)
 {
     *config = shared->config;

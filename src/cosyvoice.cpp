@@ -880,10 +880,12 @@ bool cosyvoice_tts_stream(cosyvoice_context_t ctx, const int* text, uint32_t tex
         ctx->llm_clear_accepted_tokens();
         uint32_t n_tokens = 0;
         bool final = false;
+        bool first_chunk = true;
         uint32_t emitted_total = 0;
         do
         {
-            const auto chunk_tokens = ctx->get_chunk_tokens();
+            const auto chunk_tokens = ctx->get_chunk_tokens() + (first_chunk ? ctx->get_pre_lookahead_len() : 0);
+            first_chunk = false;
 
             if (ctx->is_stop_requested())
                 return false;
